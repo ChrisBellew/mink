@@ -330,9 +330,17 @@ impl AppState {
             "agents_text": self.vault.read_agents().unwrap_or_default(),
             "skills": skills,
             "folders": self.folder_views(),
-            "context_max": self.config.context_tokens,
+            "context_max": effective_context_tokens(&self.config),
             "turn_views": self.turn_presenters.iter().map(|(k, v)| (k.clone(), compact_turn_view_for_ipc(v.view()))).collect::<HashMap<_, _>>(),
         })
+    }
+}
+
+fn effective_context_tokens(config: &Config) -> usize {
+    if config.provider == ProviderKind::Cloud {
+        config.context_tokens.max(128_000)
+    } else {
+        config.context_tokens
     }
 }
 
@@ -783,13 +791,22 @@ fn main() {
                         );
                     }
                     AgentEvent::ContextUpdated {
+                        thread_id,
                         used_tokens,
                         max_tokens,
-                        ..
+                        compacted,
+                        compaction_count,
                     } => {
                         send_js(
                             &proxy_ev,
-                            json!({ "type": "context_updated", "used_tokens": used_tokens, "max_tokens": max_tokens }),
+                            json!({
+                                "type": "context_updated",
+                                "thread_id": thread_id,
+                                "used_tokens": used_tokens,
+                                "max_tokens": max_tokens,
+                                "compacted": compacted,
+                                "compaction_count": compaction_count,
+                            }),
                         );
                     }
                     AgentEvent::Usage { tok_per_sec, .. } => {

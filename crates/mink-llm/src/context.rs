@@ -18,19 +18,41 @@ pub fn estimate_messages_tokens(messages: &[ChatMessage]) -> usize {
         .sum()
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CompactStats {
+    pub used_tokens: usize,
+    pub compacted: bool,
+}
+
 /// Keeps system prompt + active turn intact, compacting prior turns oldest-first and stopping as soon as `used <= budget`.
 pub fn compact_messages(messages: &[ChatMessage], max_tokens: usize) -> (Vec<ChatMessage>, usize) {
+    let (out, stats) = compact_messages_detailed(messages, max_tokens);
+    (out, stats.used_tokens)
+}
+
+/// Like [`compact_messages`], also reporting whether any trimming or dropping occurred.
+pub fn compact_messages_detailed(
+    messages: &[ChatMessage],
+    max_tokens: usize,
+) -> (Vec<ChatMessage>, CompactStats) {
     let mut out = messages.to_vec();
     let budget = (max_tokens * 85) / 100;
     let mut used = estimate_messages_tokens(&out);
     if used <= budget || out.len() <= 4 {
-        return (out, used);
+        return (
+            out,
+            CompactStats {
+                used_tokens: used,
+                compacted: false,
+            },
+        );
     }
 
     let mut active_turn_start = out
         .iter()
         .rposition(|m| m.role == Role::User)
         .unwrap_or_else(|| out.len().saturating_sub(4));
+    let mut any_modified = false;
 
     // Pass 1: Compact prior turns (strictly before active_turn_start), oldest-first, stopping once under budget.
     for idx in 1..active_turn_start {
@@ -49,6 +71,7 @@ pub fn compact_messages(messages: &[ChatMessage], max_tokens: usize) -> (Vec<Cha
             modified = true;
         }
         if modified {
+            any_modified = true;
             used = estimate_messages_tokens(&out);
         }
     }
@@ -87,6 +110,7 @@ pub fn compact_messages(messages: &[ChatMessage], max_tokens: usize) -> (Vec<Cha
                     modified = true;
                 }
                 if modified {
+                    any_modified = true;
                     used = estimate_messages_tokens(&out);
                 }
             }
@@ -107,7 +131,13 @@ pub fn compact_messages(messages: &[ChatMessage], max_tokens: usize) -> (Vec<Cha
             .push_str("\n\n[Earlier conversation messages were compacted to fit the context window.]");
         used = estimate_messages_tokens(&out);
     }
-    (out, used)
+    (
+        out,
+        CompactStats {
+            used_tokens: used,
+            compacted: any_modified || dropped,
+        },
+    )
 }
 
 fn strip_think_tags(text: &str) -> String {

@@ -19,7 +19,10 @@ pub use catalog::{
     recommended_embed_model, system_chip_brand, system_ram_gb,
 };
 pub use cloud_catalog::{CloudModelChoice, discover_cloud_catalog, select_cloud_choices};
-pub use context::{compact_messages, estimate_messages_tokens, estimate_tokens};
+pub use context::{
+    CompactStats, compact_messages, compact_messages_detailed, estimate_messages_tokens,
+    estimate_tokens,
+};
 pub use llama_local::{
     ChatFormat, GgufHeaderMeta, LlamaEmbedder, LocalLlamaEngine, StreamNormalizer,
     compute_prefix_reuse_len, detect_chat_format, format_chatml_prompt, format_prompt_for_format,

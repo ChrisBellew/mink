@@ -6,6 +6,7 @@ use chrono::Utc;
 use mink_index::{HybridIndex, codec};
 use mink_llm::{
     ChatMessage, CompletionRequest, LlmProvider, Role, StreamEvent, ToolCall, compact_messages,
+    compact_messages_detailed,
 };
 use mink_tools::{
     ApprovalDecision, PolicyContext, PolicyDecision, ToolContext, evaluate_policy,
@@ -53,6 +54,8 @@ pub enum AgentEvent {
         thread_id: String,
         used_tokens: usize,
         max_tokens: usize,
+        compacted: bool,
+        compaction_count: u32,
     },
     Usage {
         thread_id: String,
@@ -482,17 +485,27 @@ async fn run_turn_loop_with_max_rounds(
     let mut empty_thought_retries: usize = 0;
     let mut assistant_idx: Option<usize> = None;
     let mut hit_round_limit = true;
+    let mut compacted_this_turn = false;
 
     for round in 0..max_rounds {
         if cancel.load(Ordering::Relaxed) && !steer_now.load(Ordering::Relaxed) {
             hit_round_limit = false;
             break;
         }
-        let (compacted, used_tokens) = compact_messages(&history, max_context_tokens);
+        let (compacted, compact_stats) = compact_messages_detailed(&history, max_context_tokens);
+        let used_tokens = compact_stats.used_tokens;
+        thread.meta.context_used = Some(used_tokens);
+        thread.meta.context_max = Some(max_context_tokens);
+        if compact_stats.compacted && !compacted_this_turn {
+            compacted_this_turn = true;
+            thread.meta.compaction_count = Some(thread.meta.compaction_count.unwrap_or(0) + 1);
+        }
         let _ = event_tx.send(AgentEvent::ContextUpdated {
             thread_id: thread_id.clone(),
             used_tokens,
             max_tokens: max_context_tokens,
+            compacted: compact_stats.compacted,
+            compaction_count: thread.meta.compaction_count.unwrap_or(0),
         });
 
         let mut round_text = String::new();

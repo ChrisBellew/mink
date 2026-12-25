@@ -19,6 +19,12 @@ pub struct ThreadMeta {
     pub folder_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trust_level: Option<crate::TrustLevel>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_used: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_max: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compaction_count: Option<u32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -143,6 +149,9 @@ impl Thread {
                 auto_approve: false,
                 folder_id: None,
                 trust_level: None,
+                context_used: None,
+                context_max: None,
+                compaction_count: None,
             },
             messages: Vec::new(),
             path: threads_dir.join(filename),
@@ -302,6 +311,9 @@ impl Thread {
                     auto_approve: false,
                     folder_id: None,
                     trust_level: None,
+                    context_used: None,
+                    context_max: None,
+                    compaction_count: None,
                 },
                 normalized.as_str(),
             )
