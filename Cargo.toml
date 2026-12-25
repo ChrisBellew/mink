@@ -1,0 +1,49 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/mink-vault",
+    "crates/mink-index",
+    "crates/mink-llm",
+    "crates/mink-tools",
+    "crates/mink-agent",
+    "crates/mink-app",
+]
+default-members = ["crates/mink-app"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[workspace.dependencies]
+anyhow = "1"
+chrono = { version = "0.4", features = ["serde"] }
+dirs = "6"
+futures = "0.3"
+half = "2"
+ignore = "0.4"
+libc = "0.2"
+notify = "8"
+regex = "1"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream", "json"] }
+scraper = "0.23"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serde_yaml = "0.9"
+tempfile = "3"
+tokio = { version = "1", features = ["full"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+uuid = { version = "1", features = ["v4"] }
+
+mink-vault = { path = "crates/mink-vault" }
+mink-index = { path = "crates/mink-index" }
+mink-llm = { path = "crates/mink-llm" }
+mink-tools = { path = "crates/mink-tools" }
+mink-agent = { path = "crates/mink-agent" }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+opt-level = 3

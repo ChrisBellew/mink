@@ -1,0 +1,1630 @@
+pub mod turn_view;
+pub use turn_view::{PendingApprovalView, TurnPhase, TurnPresenter, TurnView};
+
+use anyhow::Result;
+use chrono::Utc;
+use mink_index::{HybridIndex, codec};
+use mink_llm::{
+    ChatMessage, CompletionRequest, LlmProvider, Role, StreamEvent, ToolCall, compact_messages,
+};
+use mink_tools::{
+    ApprovalDecision, PolicyContext, PolicyDecision, ToolContext, evaluate_policy,
+    evaluate_trust_policy, execute_tool, tool_definitions,
+};
+use mink_vault::{
+    Config, FolderAccess, Message, MessageRole, Skill, Thread, ToolCallRecord, TurnStep, Vault,
+};
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, RwLock};
+use tokio::sync::{mpsc, oneshot};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ApprovalReply {
+    AllowOnce,
+    AllowForThread,
+    Deny,
+}
+
+#[derive(Debug)]
+pub enum AgentEvent {
+    RoundStarted {
+        thread_id: String,
+    },
+    Token {
+        thread_id: String,
+        delta: String,
+    },
+    ToolStart {
+        thread_id: String,
+        call: ToolCall,
+    },
+    ApprovalRequested {
+        thread_id: String,
+        call_id: String,
+        summary: String,
+        responder: oneshot::Sender<ApprovalReply>,
+    },
+    ToolFinished {
+        thread_id: String,
+        record: ToolCallRecord,
+    },
+    ContextUpdated {
+        thread_id: String,
+        used_tokens: usize,
+        max_tokens: usize,
+    },
+    Usage {
+        thread_id: String,
+        prompt_tokens: usize,
+        completion_tokens: usize,
+        tok_per_sec: f32,
+        cost_usd: Option<f64>,
+    },
+    TurnFinished {
+        thread_id: String,
+        thread: Thread,
+        cancelled: bool,
+    },
+    Steered {
+        thread_id: String,
+        thread: Thread,
+        queued: Vec<String>,
+    },
+    TurnError {
+        thread_id: String,
+        error: String,
+    },
+}
+
+#[derive(Clone)]
+struct TurnControl {
+    cancel: Arc<AtomicBool>,
+    steer_now: Arc<AtomicBool>,
+}
+
+pub struct AgentRuntime {
+    pub vault: Vault,
+    pub index: Arc<RwLock<HybridIndex>>,
+    active_turns: Arc<RwLock<HashMap<String, TurnControl>>>,
+    pending_steers: Arc<RwLock<HashMap<String, Vec<String>>>>,
+    immediate_steers: Arc<RwLock<HashMap<String, String>>>,
+}
+
+impl AgentRuntime {
+    pub fn new(vault: Vault, index: Arc<RwLock<HybridIndex>>) -> Self {
+        Self {
+            vault,
+            index,
+            active_turns: Arc::new(RwLock::new(HashMap::new())),
+            pending_steers: Arc::new(RwLock::new(HashMap::new())),
+            immediate_steers: Arc::new(RwLock::new(HashMap::new())),
+        }
+    }
+
+    pub fn enqueue_steer(&self, thread_id: &str, text: String) -> Vec<String> {
+        if let Ok(mut map) = self.pending_steers.write() {
+            let q = map.entry(thread_id.to_string()).or_default();
+            q.push(text);
+            return q.clone();
+        }
+        Vec::new()
+    }
+
+    pub fn remove_queued(&self, thread_id: &str, index: usize) -> Vec<String> {
+        if let Ok(mut map) = self.pending_steers.write()
+            && let Some(q) = map.get_mut(thread_id)
+        {
+            if index < q.len() {
+                q.remove(index);
+            }
+            return q.clone();
+        }
+        Vec::new()
+    }
+
+    pub fn queued_messages(&self, thread_id: &str) -> Vec<String> {
+        self.pending_steers
+            .read()
+            .ok()
+            .and_then(|m| m.get(thread_id).cloned())
+            .unwrap_or_default()
+    }
+
+    pub fn pop_next_queued(&self, thread_id: &str) -> Option<(String, Vec<String>)> {
+        pop_next_steer(&self.pending_steers, thread_id)
+    }
+
+    pub fn take_queued_at(&self, thread_id: &str, index: usize) -> Option<(String, Vec<String>)> {
+        if let Ok(mut map) = self.pending_steers.write()
+            && let Some(q) = map.get_mut(thread_id)
+            && index < q.len()
+        {
+            let item = q.remove(index);
+            return Some((item, q.clone()));
+        }
+        None
+    }
+
+    pub fn steer_now(&self, thread_id: &str, index: usize) -> bool {
+        if let Ok(map) = self.active_turns.read()
+            && let Some(ctrl) = map.get(thread_id)
+        {
+            if let Some((item, _)) = self.take_queued_at(thread_id, index)
+                && let Ok(mut imm) = self.immediate_steers.write()
+            {
+                imm.insert(thread_id.to_string(), item);
+            }
+            ctrl.steer_now.store(true, Ordering::Relaxed);
+            ctrl.cancel.store(true, Ordering::Relaxed);
+            return true;
+        }
+        false
+    }
+
+    pub fn is_running(&self, thread_id: &str) -> bool {
+        self.active_turns
+            .read()
+            .map(|m| m.contains_key(thread_id))
+            .unwrap_or(false)
+    }
+
+    pub fn cancel_thread(&self, thread_id: &str) {
+        if let Ok(map) = self.active_turns.read()
+            && let Some(ctrl) = map.get(thread_id)
+        {
+            ctrl.steer_now.store(false, Ordering::Relaxed);
+            ctrl.cancel.store(true, Ordering::Relaxed);
+        }
+    }
+
+    pub fn spawn_turn(
+        &self,
+        mut thread: Thread,
+        user_input: String,
+        provider: Arc<dyn LlmProvider>,
+        max_context_tokens: usize,
+        event_tx: mpsc::UnboundedSender<AgentEvent>,
+    ) {
+        let thread_id = thread.meta.id.clone();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let steer_now = Arc::new(AtomicBool::new(false));
+        if let Ok(mut map) = self.active_turns.write() {
+            map.insert(
+                thread_id.clone(),
+                TurnControl {
+                    cancel: cancel.clone(),
+                    steer_now: steer_now.clone(),
+                },
+            );
+        }
+
+        let vault = self.vault.clone();
+        let index = self.index.clone();
+        let turns = self.active_turns.clone();
+        let steers = self.pending_steers.clone();
+        let immediate = self.immediate_steers.clone();
+
+        tokio::spawn(async move {
+            let res = run_turn_loop(
+                &vault,
+                &index,
+                &mut thread,
+                user_input,
+                provider,
+                max_context_tokens,
+                cancel,
+                steer_now,
+                &steers,
+                &immediate,
+                &event_tx,
+            )
+            .await;
+
+            if let Ok(mut map) = turns.write() {
+                map.remove(&thread_id);
+            }
+
+            match res {
+                Ok(cancelled) => {
+                    let _ = event_tx.send(AgentEvent::TurnFinished {
+                        thread_id: thread_id.clone(),
+                        thread,
+                        cancelled,
+                    });
+                }
+                Err(e) => {
+                    let _ = event_tx.send(AgentEvent::TurnError {
+                        thread_id,
+                        error: e.to_string(),
+                    });
+                }
+            }
+        });
+    }
+}
+
+fn pop_next_steer(
+    steers: &Arc<RwLock<HashMap<String, Vec<String>>>>,
+    thread_id: &str,
+) -> Option<(String, Vec<String>)> {
+    if let Ok(mut map) = steers.write()
+        && let Some(q) = map.get_mut(thread_id)
+        && !q.is_empty()
+    {
+        let item = q.remove(0);
+        return Some((item, q.clone()));
+    }
+    None
+}
+
+fn pop_immediate_steer(
+    immediate: &Arc<RwLock<HashMap<String, String>>>,
+    steers: &Arc<RwLock<HashMap<String, Vec<String>>>>,
+    thread_id: &str,
+) -> Option<(String, Vec<String>)> {
+    if let Ok(mut imm) = immediate.write()
+        && let Some(item) = imm.remove(thread_id)
+    {
+        let rem = steers
+            .read()
+            .ok()
+            .and_then(|m| m.get(thread_id).cloned())
+            .unwrap_or_default();
+        return Some((item, rem));
+    }
+    None
+}
+
+#[allow(clippy::too_many_arguments)]
+fn apply_steer(
+    vault: &Vault,
+    thread: &mut Thread,
+    history: &mut Vec<ChatMessage>,
+    assistant_msg: &mut Message,
+    assistant_idx: &mut Option<usize>,
+    total_thinking_ms: &mut u64,
+    turn_started: &mut std::time::Instant,
+    steered: String,
+    remaining_queue: Vec<String>,
+    event_tx: &mpsc::UnboundedSender<AgentEvent>,
+) -> Result<()> {
+    let thread_id = thread.meta.id.clone();
+    checkpoint_assistant(
+        vault,
+        thread,
+        assistant_idx,
+        assistant_msg,
+        *total_thinking_ms,
+        turn_started.elapsed().as_millis() as u64,
+    )?;
+    *assistant_idx = None;
+    *assistant_msg = Message {
+        role: MessageRole::Assistant,
+        content: String::new(),
+        timestamp: Utc::now(),
+        tool_calls: vec![],
+        thinking_ms: None,
+        duration_ms: None,
+        steps: vec![],
+        media: vec![],
+        todos: vec![],
+        cost_usd: None,
+        cost_estimated: None,
+        prompt_tokens: None,
+        completion_tokens: None,
+    };
+    *total_thinking_ms = 0;
+    *turn_started = std::time::Instant::now();
+
+    thread.messages.push(Message {
+        role: MessageRole::User,
+        content: steered.clone(),
+        timestamp: Utc::now(),
+        tool_calls: vec![],
+        thinking_ms: None,
+        duration_ms: None,
+        steps: vec![],
+        media: vec![],
+        todos: vec![],
+        cost_usd: None,
+        cost_estimated: None,
+        prompt_tokens: None,
+        completion_tokens: None,
+    });
+    history.push(ChatMessage {
+        role: Role::User,
+        content: steered,
+        tool_call_id: None,
+        tool_calls: vec![],
+    });
+    vault.save_thread(thread)?;
+    let _ = event_tx.send(AgentEvent::Steered {
+        thread_id,
+        thread: thread.clone(),
+        queued: remaining_queue,
+    });
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn run_turn_loop(
+    vault: &Vault,
+    index: &Arc<RwLock<HybridIndex>>,
+    thread: &mut Thread,
+    user_input: String,
+    provider: Arc<dyn LlmProvider>,
+    max_context_tokens: usize,
+    cancel: Arc<AtomicBool>,
+    steer_now: Arc<AtomicBool>,
+    steers: &Arc<RwLock<HashMap<String, Vec<String>>>>,
+    immediate: &Arc<RwLock<HashMap<String, String>>>,
+    event_tx: &mpsc::UnboundedSender<AgentEvent>,
+) -> Result<bool> {
+    run_turn_loop_with_max_rounds(
+        vault,
+        index,
+        thread,
+        user_input,
+        provider,
+        max_context_tokens,
+        cancel,
+        steer_now,
+        steers,
+        immediate,
+        event_tx,
+        64,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn run_turn_loop_with_max_rounds(
+    vault: &Vault,
+    index: &Arc<RwLock<HybridIndex>>,
+    thread: &mut Thread,
+    user_input: String,
+    provider: Arc<dyn LlmProvider>,
+    max_context_tokens: usize,
+    cancel: Arc<AtomicBool>,
+    steer_now: Arc<AtomicBool>,
+    steers: &Arc<RwLock<HashMap<String, Vec<String>>>>,
+    immediate: &Arc<RwLock<HashMap<String, String>>>,
+    event_tx: &mpsc::UnboundedSender<AgentEvent>,
+    max_rounds: usize,
+) -> Result<bool> {
+    let thread_id = thread.meta.id.clone();
+    if thread.meta.title == "New Thread" || thread.meta.title.trim().is_empty() {
+        let title: String = user_input.lines().next().unwrap_or("Chat").chars().take(48).collect();
+        if !title.is_empty() {
+            thread.meta.title = title;
+        }
+    }
+    thread.meta.model = Some(provider.model_name());
+    thread.messages.push(Message {
+        role: MessageRole::User,
+        content: user_input.clone(),
+        timestamp: Utc::now(),
+        tool_calls: vec![],
+        thinking_ms: None,
+        duration_ms: None,
+        steps: vec![],
+        media: vec![],
+        todos: vec![],
+        cost_usd: None,
+        cost_estimated: None,
+        prompt_tokens: None,
+        completion_tokens: None,
+    });
+    vault.save_thread(thread)?;
+
+    let skills = vault.load_skills().unwrap_or_default();
+    let agents_md = vault.read_agents().unwrap_or_default();
+    let cfg = Config::load(&vault.config_path()).unwrap_or_default();
+    let active_folder = thread
+        .meta
+        .folder_id
+        .as_deref()
+        .and_then(|fid| cfg.folders.iter().find(|f| f.id == fid))
+        .cloned();
+    let mut sys_prompt = build_system_prompt(&agents_md, &skills, &user_input);
+    if let Some(ref folder) = active_folder {
+        let access_lbl = match folder.access {
+            FolderAccess::ReadOnly => "read-only",
+            FolderAccess::ReadWrite => "read-write",
+        };
+        sys_prompt.push_str(&format!(
+            "\nActive folder: {} ({}, access: {})\n",
+            folder.name, folder.path, access_lbl
+        ));
+    }
+
+    let mut history = vec![ChatMessage {
+        role: Role::System,
+        content: sys_prompt,
+        tool_call_id: None,
+        tool_calls: vec![],
+    }];
+    for m in &thread.messages {
+        history.push(ChatMessage {
+            role: match m.role {
+                MessageRole::User => Role::User,
+                MessageRole::Assistant => Role::Assistant,
+            },
+            content: m.content.clone(),
+            tool_call_id: None,
+            tool_calls: vec![],
+        });
+    }
+
+    let tools = tool_definitions();
+    let mut assistant_msg = Message {
+        role: MessageRole::Assistant,
+        content: String::new(),
+        timestamp: Utc::now(),
+        tool_calls: vec![],
+        thinking_ms: None,
+        duration_ms: None,
+        steps: vec![],
+        media: vec![],
+        todos: vec![],
+        cost_usd: None,
+        cost_estimated: None,
+        prompt_tokens: None,
+        completion_tokens: None,
+    };
+
+    let mut total_thinking_ms: u64 = 0;
+    let mut turn_started = std::time::Instant::now();
+    let mut turn_cost_incomplete = false;
+    let mut recent_call_counts: HashMap<String, usize> = HashMap::new();
+    let mut file_read_counts: HashMap<String, usize> = HashMap::new();
+    let mut empty_thought_retries: usize = 0;
+    let mut assistant_idx: Option<usize> = None;
+    let mut hit_round_limit = true;
+
+    for round in 0..max_rounds {
+        if cancel.load(Ordering::Relaxed) && !steer_now.load(Ordering::Relaxed) {
+            hit_round_limit = false;
+            break;
+        }
+        let (compacted, used_tokens) = compact_messages(&history, max_context_tokens);
+        let _ = event_tx.send(AgentEvent::ContextUpdated {
+            thread_id: thread_id.clone(),
+            used_tokens,
+            max_tokens: max_context_tokens,
+        });
+
+        let mut round_text = String::new();
+        let mut round_calls: Vec<ToolCall> = Vec::new();
+        let mut round_thinking_ms: u64 = 0;
+        let mut round_err: Option<anyhow::Error> = None;
+
+        for attempt in 0..=2 {
+            let req = CompletionRequest {
+                messages: compacted.clone(),
+                tools: tools.clone(),
+                max_tokens: 16_384,
+                temperature: 0.2,
+                cancel: cancel.clone(),
+            };
+            let _ = event_tx.send(AgentEvent::RoundStarted {
+                thread_id: thread_id.clone(),
+            });
+
+            round_text.clear();
+            round_calls.clear();
+            round_thinking_ms = 0;
+            let mut think_started: Option<std::time::Instant> = None;
+            let mut think_open_count: usize = 0;
+            let mut think_closed_count: usize = 0;
+
+            let attempt_res: Result<()> = async {
+                let mut rx = provider.stream_completion(req).await?;
+                while let Some(ev) = rx.recv().await {
+                    match ev {
+                        StreamEvent::TextDelta(d) => {
+                            round_text.push_str(&d);
+                            let lower = round_text.to_ascii_lowercase();
+                            let open_count = ["<think>", "<thought>", "<reasoning>", "<|thought|>"]
+                                .iter()
+                                .map(|t| lower.matches(t).count())
+                                .sum::<usize>();
+                            let closed_count = ["</think>", "</thought>", "</reasoning>", "<|/thought|>"]
+                                .iter()
+                                .map(|t| lower.matches(t).count())
+                                .sum::<usize>();
+                            if open_count > think_open_count {
+                                think_open_count = open_count;
+                                if think_started.is_none() {
+                                    think_started = Some(std::time::Instant::now());
+                                }
+                            }
+                            if closed_count > think_closed_count {
+                                think_closed_count = closed_count;
+                                if let Some(t0) = think_started.take() {
+                                    let ms = t0.elapsed().as_millis() as u64;
+                                    round_thinking_ms += ms;
+                                    total_thinking_ms += ms;
+                                }
+                            }
+                            let _ = event_tx.send(AgentEvent::Token {
+                                thread_id: thread_id.clone(),
+                                delta: d,
+                            });
+                        }
+                        StreamEvent::ToolCall(tc) => {
+                            round_calls.push(tc);
+                        }
+                        StreamEvent::Usage {
+                            prompt_tokens,
+                            completion_tokens,
+                            tok_per_sec,
+                            cost_usd,
+                        } => {
+                            if prompt_tokens > 0 {
+                                *assistant_msg.prompt_tokens.get_or_insert(0) += prompt_tokens;
+                            }
+                            if completion_tokens > 0 {
+                                *assistant_msg.completion_tokens.get_or_insert(0) +=
+                                    completion_tokens;
+                            }
+                            if let Some(c) = cost_usd {
+                                if !turn_cost_incomplete {
+                                    *assistant_msg.cost_usd.get_or_insert(0.0) += c;
+                                    assistant_msg.cost_estimated = Some(false);
+                                }
+                            } else if prompt_tokens > 0 || completion_tokens > 0 {
+                                turn_cost_incomplete = true;
+                                assistant_msg.cost_usd = None;
+                                assistant_msg.cost_estimated = None;
+                            }
+                            let _ = event_tx.send(AgentEvent::Usage {
+                                thread_id: thread_id.clone(),
+                                prompt_tokens,
+                                completion_tokens,
+                                tok_per_sec,
+                                cost_usd,
+                            });
+                        }
+                        StreamEvent::Error(err) => {
+                            anyhow::bail!(err);
+                        }
+                        StreamEvent::Done => break,
+                    }
+                }
+                Ok(())
+            }
+            .await;
+
+            if let Some(t0) = think_started.take() {
+                let ms = t0.elapsed().as_millis() as u64;
+                round_thinking_ms += ms;
+                total_thinking_ms += ms;
+            }
+
+            match attempt_res {
+                Ok(()) => {
+                    round_err = None;
+                    break;
+                }
+                Err(e) => {
+                    let msg = e.to_string();
+                    if !cancel.load(Ordering::Relaxed)
+                        && attempt < 2
+                        && round_calls.is_empty()
+                        && is_retryable_error(&msg)
+                    {
+                        let wait_secs = if attempt == 0 { 1 } else { 3 };
+                        for _ in 0..(wait_secs * 10) {
+                            if cancel.load(Ordering::Relaxed) {
+                                break;
+                            }
+                            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                        }
+                        continue;
+                    }
+                    round_err = Some(e);
+                    break;
+                }
+            }
+        }
+
+        if let Some(e) = round_err {
+            let _ = checkpoint_assistant(
+                vault,
+                thread,
+                &mut assistant_idx,
+                &assistant_msg,
+                total_thinking_ms,
+                turn_started.elapsed().as_millis() as u64,
+            );
+            return Err(e);
+        }
+
+        let (thoughts, clean_round_text) = extract_thoughts(&round_text);
+        let round_had_thought = !thoughts.is_empty();
+        let mut dur_opt = if round_thinking_ms > 0 {
+            Some(round_thinking_ms.max(1))
+        } else {
+            None
+        };
+        for t in thoughts {
+            assistant_msg.steps.push(TurnStep::Thought {
+                text: t,
+                duration_ms: dur_opt.take(),
+            });
+        }
+        if steer_now.swap(false, Ordering::Relaxed) {
+            cancel.store(false, Ordering::Relaxed);
+            if !clean_round_text.is_empty() {
+                if !assistant_msg.content.is_empty() {
+                    assistant_msg.content.push_str("\n\n");
+                }
+                assistant_msg.content.push_str(&clean_round_text);
+            }
+            if let Some((steered, rem)) = pop_immediate_steer(immediate, steers, &thread_id) {
+                apply_steer(
+                    vault,
+                    thread,
+                    &mut history,
+                    &mut assistant_msg,
+                    &mut assistant_idx,
+                    &mut total_thinking_ms,
+                    &mut turn_started,
+                    steered,
+                    rem,
+                    event_tx,
+                )?;
+                turn_cost_incomplete = false;
+                recent_call_counts.clear();
+                file_read_counts.clear();
+                continue;
+            }
+        }
+        if !round_calls.is_empty() {
+            empty_thought_retries = 0;
+            let trimmed = clean_round_text.trim();
+            let stripped = trimmed
+                .strip_prefix("```json")
+                .or_else(|| trimmed.strip_prefix("```"))
+                .and_then(|s| s.strip_suffix("```"))
+                .map(str::trim)
+                .unwrap_or(trimmed);
+            let is_bare_tool_json = stripped.starts_with('{')
+                && stripped.ends_with('}')
+                && serde_json::from_str::<serde_json::Value>(stripped)
+                    .ok()
+                    .and_then(|v| v.get("name").and_then(|n| n.as_str()).map(str::to_string))
+                    .is_some_and(|n| round_calls.iter().any(|c| c.name == n));
+            if !clean_round_text.is_empty() && !is_bare_tool_json {
+                if round_had_thought
+                    && let Some(TurnStep::Thought { text, .. }) = assistant_msg.steps.last_mut()
+                {
+                    if !text.is_empty() {
+                        text.push_str("\n\n");
+                    }
+                    text.push_str(&clean_round_text);
+                } else {
+                    assistant_msg.steps.push(TurnStep::Thought {
+                        text: clean_round_text,
+                        duration_ms: None,
+                    });
+                }
+            }
+        } else {
+            if !clean_round_text.is_empty() {
+                if !assistant_msg.content.is_empty() {
+                    assistant_msg.content.push_str("\n\n");
+                }
+                assistant_msg.content.push_str(&clean_round_text);
+            } else if !cancel.load(Ordering::Relaxed) && round_had_thought {
+                if empty_thought_retries < 1 {
+                    empty_thought_retries += 1;
+                    history.push(ChatMessage {
+                        role: Role::User,
+                        content: "Your previous response ran out of output tokens while thinking. Proceed directly with the tool call or final answer now.".into(),
+                        tool_call_id: None,
+                        tool_calls: vec![],
+                    });
+                    continue;
+                }
+                anyhow::bail!(
+                    "Model stopped after thinking without producing a response or tool call (output token limit reached)."
+                );
+            }
+            hit_round_limit = false;
+            break;
+        }
+
+        history.push(ChatMessage {
+            role: Role::Assistant,
+            content: round_text,
+            tool_call_id: None,
+            tool_calls: round_calls.clone(),
+        });
+
+        let mut round_records: Vec<ToolCallRecord> = Vec::new();
+        for tc in round_calls {
+            if cancel.load(Ordering::Relaxed) && !steer_now.load(Ordering::Relaxed) {
+                break;
+            }
+            let _ = event_tx.send(AgentEvent::ToolStart {
+                thread_id: thread_id.clone(),
+                call: tc.clone(),
+            });
+
+            let args_parse: Result<serde_json::Value, _> = if tc.arguments.trim().is_empty() {
+                Ok(serde_json::json!({}))
+            } else {
+                serde_json::from_str(&tc.arguments)
+            };
+            let call_key = format!("{}:{}", tc.name, tc.arguments.trim());
+            let call_count = recent_call_counts.entry(call_key).or_insert(0);
+            *call_count += 1;
+
+            let outcome = if *call_count > 2 {
+                mink_tools::ToolOutcome {
+                    output: "Loop detected: you already ran this exact tool call multiple times. Try a different approach or answer the user directly.".into(),
+                    is_error: true,
+                }
+            } else {
+                match args_parse {
+                    Err(e) => mink_tools::ToolOutcome {
+                        output: format!("Invalid JSON arguments for {}: {e}", tc.name),
+                        is_error: true,
+                    },
+                    Ok(args_val) => {
+                        let tool_ctx = ToolContext {
+                            vault: vault.clone(),
+                            index: index.clone(),
+                        };
+
+                        let policy_res = if let Some(level) = thread.meta.trust_level {
+                            let pctx = PolicyContext {
+                                trust_level: level,
+                                skills_dir: vault.skills_dir(),
+                                workspace_root: active_folder
+                                    .as_ref()
+                                    .map(|f| std::path::PathBuf::from(&f.path)),
+                                folder_read_only: active_folder
+                                    .as_ref()
+                                    .is_some_and(|f| f.access == FolderAccess::ReadOnly),
+                            };
+                            evaluate_trust_policy(&tc.name, &args_val, &pctx)
+                        } else {
+                            match evaluate_policy(
+                                &tc.name,
+                                &args_val,
+                                &vault.skills_dir(),
+                                thread.meta.auto_approve,
+                            ) {
+                                ApprovalDecision::Auto => PolicyDecision::Allow,
+                                ApprovalDecision::Ask(s) => PolicyDecision::Ask(s),
+                            }
+                        };
+
+                        let (allowed, denied_msg) = match policy_res {
+                            PolicyDecision::Allow => (true, None),
+                            PolicyDecision::Deny(reason) => (false, Some(reason)),
+                            PolicyDecision::Ask(summary) => {
+                                let (resp_tx, resp_rx) = oneshot::channel();
+                                let _ = event_tx.send(AgentEvent::ApprovalRequested {
+                                    thread_id: thread_id.clone(),
+                                    call_id: tc.id.clone(),
+                                    summary,
+                                    responder: resp_tx,
+                                });
+                                let cancel_ref = cancel.clone();
+                                let ok = tokio::select! {
+                                    res = resp_rx => match res {
+                                        Ok(ApprovalReply::AllowOnce) => true,
+                                        Ok(ApprovalReply::AllowForThread) => {
+                                            thread.meta.auto_approve = true;
+                                            thread.meta.trust_level = Some(mink_vault::TrustLevel::FullAccess);
+                                            true
+                                        }
+                                        _ => false,
+                                    },
+                                    _ = async {
+                                        loop {
+                                            if cancel_ref.load(Ordering::Relaxed) {
+                                                break;
+                                            }
+                                            tokio::time::sleep(std::time::Duration::from_millis(80)).await;
+                                        }
+                                    } => false,
+                                };
+                                (ok, None)
+                            }
+                        };
+
+                        if allowed {
+                            let cancel_ref = cancel.clone();
+                            tokio::select! {
+                                res = execute_tool(&tc.name, &args_val, &tool_ctx) => res,
+                                _ = async {
+                                    loop {
+                                        if cancel_ref.load(Ordering::Relaxed) {
+                                            break;
+                                        }
+                                        tokio::time::sleep(std::time::Duration::from_millis(80)).await;
+                                    }
+                                } => mink_tools::ToolOutcome {
+                                    output: "Canceled by user.".into(),
+                                    is_error: true,
+                                }
+                            }
+                        } else {
+                            mink_tools::ToolOutcome {
+                                output: denied_msg.unwrap_or_else(|| "Denied by user.".into()),
+                                is_error: true,
+                            }
+                        }
+                    }
+                }
+            };
+
+            let mut history_output = outcome.output.clone();
+            let tc_path = serde_json::from_str::<serde_json::Value>(&tc.arguments)
+                .ok()
+                .and_then(|v| v["path"].as_str().map(str::to_string));
+            if tc.name == "read_file"
+                && let Some(ref p) = tc_path
+            {
+                let cnt = file_read_counts.entry(p.clone()).or_insert(0);
+                *cnt += 1;
+                if *cnt >= 6 {
+                    history_output.push_str("\n\n[Note: You have already read this file several times in this turn. Avoid re-reading and proceed to make your edits or give your final response.]");
+                }
+            } else if matches!(tc.name.as_str(), "edit_file" | "write_file")
+                && let Some(ref p) = tc_path
+            {
+                file_read_counts.remove(p);
+            }
+
+            let record = ToolCallRecord {
+                id: tc.id.clone(),
+                name: tc.name.clone(),
+                arguments: tc.arguments.clone(),
+                output: Some(outcome.output.clone()),
+                is_error: outcome.is_error,
+            };
+            assistant_msg.tool_calls.push(record.clone());
+            round_records.push(record.clone());
+            let _ = event_tx.send(AgentEvent::ToolFinished {
+                thread_id: thread_id.clone(),
+                record,
+            });
+
+            history.push(ChatMessage {
+                role: Role::Tool,
+                content: history_output,
+                tool_call_id: Some(tc.id),
+                tool_calls: vec![],
+            });
+        }
+        if !round_records.is_empty() {
+            for rec in &round_records {
+                if rec.name == "update_todos"
+                    && !rec.is_error
+                    && let Some((todos, _)) = turn_view::parse_todos_payload(
+                        rec.output.as_deref().unwrap_or(&rec.arguments),
+                    )
+                {
+                    assistant_msg.todos = todos;
+                }
+                for item in turn_view::extract_media_from_tool_record(rec) {
+                    if !assistant_msg.media.iter().any(|m| m.id == item.id) {
+                        assistant_msg.media.push(item);
+                    }
+                }
+            }
+            let visible_records: Vec<ToolCallRecord> = round_records
+                .into_iter()
+                .filter(|r| r.name != "update_todos")
+                .collect();
+            if !visible_records.is_empty() {
+                assistant_msg.steps.push(TurnStep::ToolGroup {
+                    calls: visible_records,
+                });
+            }
+            let _ = checkpoint_assistant(
+                vault,
+                thread,
+                &mut assistant_idx,
+                &assistant_msg,
+                total_thinking_ms,
+                turn_started.elapsed().as_millis() as u64,
+            );
+        }
+        if max_rounds >= 8 && round + 4 == max_rounds {
+            if let Some(last) = history.last_mut()
+                && last.role == Role::Tool
+            {
+                last.content.push_str("\n\n[Notice: Only 3 tool rounds remain in this turn. Wrap up your edits or summarize your findings soon.]");
+            }
+        }
+        if steer_now.swap(false, Ordering::Relaxed) {
+            cancel.store(false, Ordering::Relaxed);
+            if let Some((steered, rem)) = pop_immediate_steer(immediate, steers, &thread_id) {
+                file_read_counts.clear();
+                recent_call_counts.clear();
+                apply_steer(
+                    vault,
+                    thread,
+                    &mut history,
+                    &mut assistant_msg,
+                    &mut assistant_idx,
+                    &mut total_thinking_ms,
+                    &mut turn_started,
+                    steered,
+                    rem,
+                    event_tx,
+                )?;
+                turn_cost_incomplete = false;
+            }
+        }
+    }
+
+    if hit_round_limit
+        && !cancel.load(Ordering::Relaxed)
+        && assistant_msg.content.trim().is_empty()
+    {
+        history.push(ChatMessage {
+            role: Role::User,
+            content: "You reached the per-turn tool-call limit. Do not call any more tools. Concisely summarize what you found or changed so far and what remains so the user can tell you to continue.".to_string(),
+            tool_call_id: None,
+            tool_calls: vec![],
+        });
+        let (compacted, _) = compact_messages(&history, max_context_tokens);
+        let _ = event_tx.send(AgentEvent::RoundStarted {
+            thread_id: thread_id.clone(),
+        });
+        let wrap_req = CompletionRequest {
+            messages: compacted,
+            tools: vec![],
+            max_tokens: 1024,
+            temperature: 0.2,
+            cancel: cancel.clone(),
+        };
+        let mut wrap_raw = String::new();
+        if let Ok(mut rx) = provider.stream_completion(wrap_req).await {
+            while let Some(ev) = rx.recv().await {
+                match ev {
+                    StreamEvent::TextDelta(delta) => {
+                        wrap_raw.push_str(&delta);
+                        let _ = event_tx.send(AgentEvent::Token {
+                            thread_id: thread_id.clone(),
+                            delta,
+                        });
+                    }
+                    StreamEvent::Usage {
+                        prompt_tokens,
+                        completion_tokens,
+                        cost_usd,
+                        ..
+                    } => {
+                        if prompt_tokens > 0 {
+                            *assistant_msg.prompt_tokens.get_or_insert(0) += prompt_tokens;
+                        }
+                        if completion_tokens > 0 {
+                            *assistant_msg.completion_tokens.get_or_insert(0) += completion_tokens;
+                        }
+                        if let Some(c) = cost_usd {
+                            if !turn_cost_incomplete {
+                                *assistant_msg.cost_usd.get_or_insert(0.0) += c;
+                                assistant_msg.cost_estimated = Some(false);
+                            }
+                        } else if prompt_tokens > 0 || completion_tokens > 0 {
+                            turn_cost_incomplete = true;
+                            assistant_msg.cost_usd = None;
+                            assistant_msg.cost_estimated = None;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let (_, wrap_clean) = extract_thoughts(&wrap_raw);
+        let wrap_ans = wrap_clean.trim().to_string();
+        if !wrap_ans.is_empty() {
+            assistant_msg.content = wrap_ans;
+        } else {
+            let fallback = format!(
+                "I reached the per-turn tool limit ({max_rounds} steps) before finishing. Send \"continue\" and I'll pick up where I left off."
+            );
+            let _ = event_tx.send(AgentEvent::Token {
+                thread_id: thread_id.clone(),
+                delta: fallback.clone(),
+            });
+            assistant_msg.content = fallback;
+        }
+    }
+
+    checkpoint_assistant(
+        vault,
+        thread,
+        &mut assistant_idx,
+        &assistant_msg,
+        total_thinking_ms,
+        turn_started.elapsed().as_millis() as u64,
+    )?;
+
+    if let Ok(mut idx) = index.write()
+        && idx.sync_vault(&vault.root, None).unwrap_or(false)
+    {
+        let _ = codec::save(&vault.index_path(), &idx);
+    }
+
+    Ok(cancel.load(Ordering::Relaxed))
+}
+
+fn is_retryable_error(err: &str) -> bool {
+    let lower = err.to_ascii_lowercase();
+    [
+        "stream read error",
+        "stream timed out",
+        "temporarily unavailable",
+        "rate limit",
+        "http 429",
+        "http 502",
+        "http 503",
+        "http 504",
+        "connection reset",
+        "broken pipe",
+        "unexpected eof",
+    ]
+    .iter()
+    .any(|needle| lower.contains(needle))
+}
+
+fn checkpoint_assistant(
+    vault: &Vault,
+    thread: &mut Thread,
+    assistant_idx: &mut Option<usize>,
+    assistant_msg: &Message,
+    total_thinking_ms: u64,
+    turn_duration_ms: u64,
+) -> Result<()> {
+    if assistant_msg.content.is_empty()
+        && assistant_msg.steps.is_empty()
+        && assistant_msg.tool_calls.is_empty()
+    {
+        return Ok(());
+    }
+    let mut msg = assistant_msg.clone();
+    if total_thinking_ms > 0 {
+        msg.thinking_ms = Some(total_thinking_ms.max(1));
+    }
+    if turn_duration_ms > 0 {
+        msg.duration_ms = Some(turn_duration_ms.max(1));
+    }
+    if let Some(idx) = *assistant_idx
+        && idx < thread.messages.len()
+    {
+        thread.messages[idx] = msg;
+    } else {
+        thread.messages.push(msg);
+        *assistant_idx = Some(thread.messages.len() - 1);
+    }
+    vault.save_thread(thread)
+}
+
+fn extract_thoughts(raw: &str) -> (Vec<String>, String) {
+    let tags = [
+        ("<think>", "</think>"),
+        ("<thought>", "</thought>"),
+        ("<reasoning>", "</reasoning>"),
+        ("<|thought|>", "<|/thought|>"),
+    ];
+    let mut thoughts = Vec::new();
+    let mut clean = String::new();
+    let mut rest = raw;
+
+    while !rest.is_empty() {
+        let lower = rest.to_ascii_lowercase();
+        let next = tags
+            .iter()
+            .filter_map(|(open, close)| lower.find(open).map(|idx| (idx, *open, *close)))
+            .min_by_key(|(idx, _, _)| *idx);
+
+        let Some((idx, open, close)) = next else {
+            clean.push_str(rest);
+            break;
+        };
+
+        clean.push_str(&rest[..idx]);
+        let after_open = &rest[idx + open.len()..];
+        let after_lower = after_open.to_ascii_lowercase();
+        if let Some(end_idx) = after_lower.find(close) {
+            let inner = after_open[..end_idx].trim();
+            if !inner.is_empty() {
+                thoughts.push(inner.to_string());
+            }
+            rest = &after_open[end_idx + close.len()..];
+        } else {
+            let inner = after_open.trim();
+            if !inner.is_empty() {
+                thoughts.push(inner.to_string());
+            }
+            break;
+        }
+    }
+
+    let clean_stripped = strip_tool_call_tags(&clean);
+    (thoughts, clean_stripped.trim().to_string())
+}
+
+fn strip_tool_call_tags(raw: &str) -> String {
+    let mut out = String::new();
+    let mut rest = raw;
+    while let Some(start) = rest.find("<tool_call>") {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + "<tool_call>".len()..];
+        if let Some(end) = after.find("</tool_call>") {
+            rest = &after[end + "</tool_call>".len()..];
+        } else {
+            return out;
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+fn build_system_prompt(agents_md: &str, skills: &[Skill], user_input: &str) -> String {
+    let mut s = String::from(
+        "You are Mink, a fast, minimal local engineering assistant.\n\
+         Be concise, accurate, and action-oriented. Use tools when needed.\n\
+         When a tool is needed, invoke it directly and wait for the real result—never pretend to run tools in code blocks or fabricate outputs.\n",
+    );
+    s.push_str(&format!(
+        "\n# Environment\nHome directory: {}\nYou can read/write files and run shell commands directly on the user's filesystem (commands default to the home directory unless `cwd` is specified).\nWhen exploring code, batch independent read_file or search_files calls in parallel and read generous line ranges (e.g. 200-400 lines) rather than many small sequential reads.\nWhen the user asks you to generate, create, draw, or edit an image (or UI/logo mockup), call the `generate_image` tool directly with a detailed prompt (and `reference_image` if editing an existing image). The generated image will be displayed to the user automatically as a tile.\nFor multi-step tasks (3+ distinct steps), use `update_todos` to show live progress: send the full ordered list of 3-8 short imperative titles (`pending`, `in_progress`, `done`, `skipped`, `failed`) plus an optional `focus` subtitle, batch `update_todos` in parallel with the first tool call of each step, and mark all steps `done` when finished. Skip `update_todos` for simple 1-2 step requests or pure questions.\n",
+        mink_tools::home_dir().display()
+    ));
+    if !agents_md.trim().is_empty() {
+        s.push_str("\n# Instructions (AGENTS.md)\n");
+        s.push_str(agents_md.trim());
+        s.push('\n');
+    }
+    for skill in skills {
+        let slash = format!("/{}", skill.name);
+        if user_input.contains(&slash) {
+            s.push_str(&format!("\n# Active Skill: /{}\n{}\n", skill.name, skill.body));
+        }
+    }
+    s
+}
+
+pub fn notify_macos(title: &str, body: &str) {
+    let script = format!(
+        "display notification {:?} with title {:?}",
+        body, title
+    );
+    let _ = std::process::Command::new("osascript")
+        .arg("-e")
+        .arg(script)
+        .spawn();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::future::Future;
+    use std::pin::Pin;
+    use tempfile::tempdir;
+
+    struct MockLlm;
+    impl LlmProvider for MockLlm {
+        fn model_name(&self) -> String {
+            "mock".into()
+        }
+        fn stream_completion(
+            &self,
+            _req: CompletionRequest,
+        ) -> Pin<Box<dyn Future<Output = Result<mpsc::Receiver<StreamEvent>>> + Send + '_>> {
+            Box::pin(async move {
+                let (tx, rx) = mpsc::channel(8);
+                let _ = tx.send(StreamEvent::TextDelta("Hello from mock!".into())).await;
+                let _ = tx.send(StreamEvent::Done).await;
+                Ok(rx)
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn agent_turn_persists_thread() {
+        let dir = tempdir().unwrap();
+        let vault = Vault::new(dir.path());
+        vault.ensure_layout().unwrap();
+        let index = Arc::new(RwLock::new(HybridIndex::default()));
+        let runtime = AgentRuntime::new(vault.clone(), index);
+
+        let thread = vault.new_thread("New Thread");
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        runtime.spawn_turn(thread, "Hi Mink".into(), Arc::new(MockLlm), 8192, tx);
+
+        let mut finished = false;
+        while let Some(ev) = rx.recv().await {
+            if let AgentEvent::TurnFinished { thread, .. } = ev {
+                assert_eq!(thread.messages.len(), 2);
+                assert_eq!(thread.messages[1].content, "Hello from mock!");
+                finished = true;
+                break;
+            }
+        }
+        assert!(finished);
+    }
+
+    struct SteerMockLlm {
+        round: std::sync::atomic::AtomicUsize,
+    }
+
+    impl LlmProvider for SteerMockLlm {
+        fn model_name(&self) -> String {
+            "steer-mock".into()
+        }
+
+        fn stream_completion(
+            &self,
+            req: CompletionRequest,
+        ) -> Pin<Box<dyn Future<Output = Result<mpsc::Receiver<StreamEvent>>> + Send + '_>> {
+            let r = self.round.fetch_add(1, Ordering::SeqCst);
+            let saw_steer = req.messages.iter().any(|m| m.content.contains("Focus on tests"));
+            Box::pin(async move {
+                let (tx, rx) = mpsc::channel(8);
+                if r == 0 {
+                    let _ = tx
+                        .send(StreamEvent::ToolCall(ToolCall {
+                            id: "tc_1".into(),
+                            name: "list_dir".into(),
+                            arguments: r#"{"path":"."}"#.into(),
+                        }))
+                        .await;
+                } else {
+                    let msg = if saw_steer {
+                        "Steered to tests!"
+                    } else {
+                        "Missed steer"
+                    };
+                    let _ = tx.send(StreamEvent::TextDelta(msg.into())).await;
+                }
+                let _ = tx.send(StreamEvent::Done).await;
+                Ok(rx)
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn queued_message_does_not_inject_between_rounds() {
+        let dir = tempdir().unwrap();
+        let vault = Vault::new(dir.path());
+        vault.ensure_layout().unwrap();
+        let index = Arc::new(RwLock::new(HybridIndex::default()));
+        let runtime = Arc::new(AgentRuntime::new(vault.clone(), index));
+
+        let thread = vault.new_thread("Queue Test");
+        let tid = thread.meta.id.clone();
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let provider = Arc::new(SteerMockLlm {
+            round: std::sync::atomic::AtomicUsize::new(0),
+        });
+        runtime.enqueue_steer(&tid, "Focus on tests".into());
+        runtime.spawn_turn(thread, "Check repo".into(), provider, 8192, tx);
+
+        let mut steered_ev = false;
+        let mut final_thread = None;
+        let mut was_cancelled = true;
+        while let Some(ev) = rx.recv().await {
+            match ev {
+                AgentEvent::Steered { .. } => {
+                    steered_ev = true;
+                }
+                AgentEvent::TurnFinished {
+                    thread, cancelled, ..
+                } => {
+                    final_thread = Some(thread);
+                    was_cancelled = cancelled;
+                    break;
+                }
+                _ => {}
+            }
+        }
+        assert!(!steered_ev, "queued message must not steer mid-turn");
+        assert!(!was_cancelled);
+        let t = final_thread.unwrap();
+        assert_eq!(t.messages.len(), 2);
+        assert_eq!(t.messages[0].content, "Check repo");
+        assert_eq!(t.messages[1].content, "Missed steer");
+        assert_eq!(
+            runtime.queued_messages(&tid),
+            vec!["Focus on tests".to_string()]
+        );
+        let (next, rem) = runtime.pop_next_queued(&tid).expect("queued item retained");
+        assert_eq!(next, "Focus on tests");
+        assert!(rem.is_empty());
+    }
+
+    struct LoopMockLlm;
+
+    impl LlmProvider for LoopMockLlm {
+        fn model_name(&self) -> String {
+            "loop-mock".into()
+        }
+
+        fn stream_completion(
+            &self,
+            req: CompletionRequest,
+        ) -> Pin<Box<dyn Future<Output = Result<mpsc::Receiver<StreamEvent>>> + Send + '_>> {
+            let saw_loop_err = req
+                .messages
+                .iter()
+                .any(|m| m.content.contains("Loop detected"));
+            Box::pin(async move {
+                let (tx, rx) = mpsc::channel(8);
+                if saw_loop_err {
+                    let _ = tx.send(StreamEvent::TextDelta("Recovered!".into())).await;
+                } else {
+                    let _ = tx
+                        .send(StreamEvent::ToolCall(ToolCall {
+                            id: "tc_loop".into(),
+                            name: "list_dir".into(),
+                            arguments: r#"{"path":"."}"#.into(),
+                        }))
+                        .await;
+                }
+                let _ = tx.send(StreamEvent::Done).await;
+                Ok(rx)
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn duplicate_tool_loop_is_broken() {
+        let dir = tempdir().unwrap();
+        let vault = Vault::new(dir.path());
+        vault.ensure_layout().unwrap();
+        let index = Arc::new(RwLock::new(HybridIndex::default()));
+        let runtime = AgentRuntime::new(vault.clone(), index);
+
+        let thread = vault.new_thread("Loop Test");
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        runtime.spawn_turn(thread, "Loop please".into(), Arc::new(LoopMockLlm), 8192, tx);
+
+        let mut final_thread = None;
+        while let Some(ev) = rx.recv().await {
+            if let AgentEvent::TurnFinished { thread, .. } = ev {
+                final_thread = Some(thread);
+                break;
+            }
+        }
+        let t = final_thread.unwrap();
+        assert_eq!(t.messages[1].content, "Recovered!");
+        assert!(t.messages[1].tool_calls.iter().any(|tc| tc.is_error && tc.output.as_deref().unwrap_or("").contains("Loop detected")));
+    }
+
+    #[tokio::test]
+    async fn steer_now_sends_only_selected_queued_item() {
+        let dir = tempdir().unwrap();
+        let vault = Vault::new(dir.path());
+        vault.ensure_layout().unwrap();
+        let index = Arc::new(RwLock::new(HybridIndex::default()));
+        let runtime = Arc::new(AgentRuntime::new(vault.clone(), index));
+
+        let thread = vault.new_thread("Multi Steer");
+        let tid = thread.meta.id.clone();
+        runtime.enqueue_steer(&tid, "First".into());
+        runtime.enqueue_steer(&tid, "Second".into());
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        runtime.spawn_turn(thread, "Start".into(), Arc::new(MockLlm), 8192, tx);
+
+        assert!(runtime.steer_now(&tid, 1));
+
+        let mut steered_queues = Vec::new();
+        let mut final_thread = None;
+        while let Some(ev) = rx.recv().await {
+            match ev {
+                AgentEvent::Steered { queued, .. } => steered_queues.push(queued),
+                AgentEvent::TurnFinished { thread, .. } => {
+                    final_thread = Some(thread);
+                    break;
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(steered_queues, vec![vec!["First".to_string()]]);
+        let t = final_thread.unwrap();
+        let user_msgs: Vec<&str> = t
+            .messages
+            .iter()
+            .filter(|m| m.role == MessageRole::User)
+            .map(|m| m.content.as_str())
+            .collect();
+        assert_eq!(user_msgs, vec!["Start", "Second"]);
+        assert_eq!(runtime.queued_messages(&tid), vec!["First".to_string()]);
+    }
+
+    #[tokio::test]
+    async fn transient_stream_error_retries_and_succeeds() {
+        struct FlakyLlm(std::sync::atomic::AtomicUsize);
+        impl LlmProvider for FlakyLlm {
+            fn model_name(&self) -> String {
+                "flaky".into()
+            }
+            fn stream_completion(
+                &self,
+                _req: CompletionRequest,
+            ) -> Pin<Box<dyn Future<Output = Result<mpsc::Receiver<StreamEvent>>> + Send + '_>> {
+                let n = self.0.fetch_add(1, Ordering::Relaxed);
+                Box::pin(async move {
+                    let (tx, rx) = mpsc::channel(8);
+                    if n == 0 {
+                        let _ = tx
+                            .send(StreamEvent::Error("stream read error: unexpected EOF".into()))
+                            .await;
+                    } else {
+                        let _ = tx.send(StreamEvent::TextDelta("Recovered!".into())).await;
+                        let _ = tx.send(StreamEvent::Done).await;
+                    }
+                    Ok(rx)
+                })
+            }
+        }
+
+        let dir = tempdir().unwrap();
+        let vault = Vault::new(dir.path());
+        vault.ensure_layout().unwrap();
+        let index = Arc::new(RwLock::new(HybridIndex::default()));
+        let runtime = Arc::new(AgentRuntime::new(vault.clone(), index));
+        let thread = vault.new_thread("Flaky");
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        runtime.spawn_turn(
+            thread,
+            "Hi".into(),
+            Arc::new(FlakyLlm(std::sync::atomic::AtomicUsize::new(0))),
+            8192,
+            tx,
+        );
+
+        let mut final_thread = None;
+        while let Some(ev) = rx.recv().await {
+            if let AgentEvent::TurnFinished { thread, .. } = ev {
+                final_thread = Some(thread);
+                break;
+            }
+        }
+        let t = final_thread.expect("turn finished after retry");
+        assert!(t.messages[1].content.contains("Recovered!"));
+    }
+
+    #[tokio::test]
+    async fn fatal_error_after_tool_persists_partial_work() {
+        struct ToolThenFail(std::sync::atomic::AtomicUsize);
+        impl LlmProvider for ToolThenFail {
+            fn model_name(&self) -> String {
+                "tool-then-fail".into()
+            }
+            fn stream_completion(
+                &self,
+                _req: CompletionRequest,
+            ) -> Pin<Box<dyn Future<Output = Result<mpsc::Receiver<StreamEvent>>> + Send + '_>> {
+                let n = self.0.fetch_add(1, Ordering::Relaxed);
+                Box::pin(async move {
+                    let (tx, rx) = mpsc::channel(8);
+                    if n == 0 {
+                        let _ = tx
+                            .send(StreamEvent::ToolCall(ToolCall {
+                                id: "c1".into(),
+                                name: "list_dir".into(),
+                                arguments: "{}".into(),
+                            }))
+                            .await;
+                        let _ = tx.send(StreamEvent::Done).await;
+                    } else {
+                        let _ = tx.send(StreamEvent::Error("Invalid API key".into())).await;
+                    }
+                    Ok(rx)
+                })
+            }
+        }
+
+        let dir = tempdir().unwrap();
+        let vault = Vault::new(dir.path());
+        vault.ensure_layout().unwrap();
+        let index = Arc::new(RwLock::new(HybridIndex::default()));
+        let runtime = Arc::new(AgentRuntime::new(vault.clone(), index));
+        let thread = vault.new_thread("Checkpoint");
+        let path = thread.path.clone();
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        runtime.spawn_turn(
+            thread,
+            "Go".into(),
+            Arc::new(ToolThenFail(std::sync::atomic::AtomicUsize::new(0))),
+            8192,
+            tx,
+        );
+
+        let mut got_err = false;
+        while let Some(ev) = rx.recv().await {
+            if let AgentEvent::TurnError { .. } = ev {
+                got_err = true;
+                break;
+            }
+        }
+        assert!(got_err);
+        let saved = vault.load_thread(&path).unwrap();
+        assert_eq!(saved.messages.len(), 2);
+        assert!(!saved.messages[1].tool_calls.is_empty());
+    }
+
+    #[tokio::test]
+    async fn round_limit_triggers_wrap_up_instead_of_silent_empty_turn() {
+        struct AlwaysReadLlm(std::sync::atomic::AtomicUsize);
+        impl LlmProvider for AlwaysReadLlm {
+            fn model_name(&self) -> String {
+                "always-read".into()
+            }
+            fn stream_completion(
+                &self,
+                req: CompletionRequest,
+            ) -> Pin<Box<dyn Future<Output = Result<mpsc::Receiver<StreamEvent>>> + Send + '_>>
+            {
+                let n = self.0.fetch_add(1, Ordering::Relaxed);
+                let has_tools = !req.tools.is_empty();
+                Box::pin(async move {
+                    let (tx, rx) = mpsc::channel(8);
+                    if has_tools {
+                        let _ = tx
+                            .send(StreamEvent::ToolCall(ToolCall {
+                                id: format!("tc_{n}"),
+                                name: "read_file".into(),
+                                arguments: serde_json::json!({
+                                    "path": format!("/tmp/nonexistent_{n}.txt")
+                                })
+                                .to_string(),
+                            }))
+                            .await;
+                    } else {
+                        let _ = tx
+                            .send(StreamEvent::TextDelta("Summary of progress so far.".into()))
+                            .await;
+                    }
+                    let _ = tx.send(StreamEvent::Done).await;
+                    Ok(rx)
+                })
+            }
+        }
+
+        let dir = tempdir().unwrap();
+        let vault = Vault::new(dir.path());
+        vault.ensure_layout().unwrap();
+        let index = Arc::new(RwLock::new(HybridIndex::default()));
+        let mut thread = vault.new_thread("Round limit");
+        let (tx, _rx) = mpsc::unbounded_channel();
+        let steers = Arc::new(RwLock::new(HashMap::new()));
+        let immediate = Arc::new(RwLock::new(HashMap::new()));
+        let cancel = Arc::new(AtomicBool::new(false));
+        let steer_now = Arc::new(AtomicBool::new(false));
+
+        run_turn_loop_with_max_rounds(
+            &vault,
+            &index,
+            &mut thread,
+            "Explore".into(),
+            Arc::new(AlwaysReadLlm(std::sync::atomic::AtomicUsize::new(0))),
+            8192,
+            cancel,
+            steer_now,
+            &steers,
+            &immediate,
+            &tx,
+            4,
+        )
+        .await
+        .unwrap();
+
+        let last = thread.messages.last().unwrap();
+        assert_eq!(last.role, MessageRole::Assistant);
+        assert!(last.content.contains("Summary of progress so far."));
+    }
+}

@@ -1,0 +1,21 @@
+[package]
+name = "mink-llm"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+futures.workspace = true
+libc.workspace = true
+llama-cpp-2 = { git = "https://github.com/utilityai/llama-cpp-rs", rev = "fb453e222eb4be31d09e9908af2e3124495bcc3e", features = ["metal"] }
+mink-index.workspace = true
+regex.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
