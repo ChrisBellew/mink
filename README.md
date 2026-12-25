@@ -4,6 +4,13 @@
   <p>A fast, minimal, local-first AI engineering assistant for macOS.</p>
 
   <p>
+    <a href="https://github.com/ChrisBellew/mink/releases/latest">
+      <img src="https://img.shields.io/badge/Download_for_macOS-Apple_Silicon-58a6ff?style=for-the-badge&logo=apple&logoColor=white" alt="Download for macOS (Apple Silicon)" />
+    </a>
+  </p>
+
+  <p>
+    <img src="https://img.shields.io/github/v/release/ChrisBellew/mink?style=flat-square&label=release&color=58a6ff&labelColor=161b22" alt="Latest release" />
     <img src="https://img.shields.io/badge/Rust-2024%20edition-0d1117?style=flat-square&logo=rust&logoColor=e6edf3&labelColor=161b22" alt="Rust 2024" />
     <img src="https://img.shields.io/badge/macOS-native%20webview-0d1117?style=flat-square&logo=apple&logoColor=e6edf3&labelColor=161b22" alt="macOS" />
     <img src="https://img.shields.io/badge/local--first-llama.cpp%20%2B%20cloud-0d1117?style=flat-square&labelColor=161b22" alt="Local-first" />
@@ -11,7 +18,9 @@
   </p>
 
   <p>
-    <a href="#build-from-source"><strong>Build from Source</strong></a>
+    <a href="#download"><strong>Download</strong></a>
+    &nbsp;·&nbsp;
+    <a href="#build-from-source">Build from Source</a>
     &nbsp;·&nbsp;
     <a href="#features">Features</a>
     &nbsp;·&nbsp;
@@ -52,6 +61,17 @@
 - **Persistent Local Vault** — Conversations, configs, reusable skills, and `AGENTS.md` live as readable files in `~/mink/`, searchable with hybrid indexing.
 - **Built-in Folder Indexing** — Attach any project folder for fast regex search, line-bounded file reads, and scoped edits.
 - **Native macOS Polish** — Built on `tao` + `wry` (`WKWebView`) with native AppKit menus (`⌘C`, `⌘V`, `⌘A`, `⌘Z`, `⌘Q`) and a one-click **Restart** rebuild button when opened inside the Mink repo.
+
+---
+
+## Download
+
+Download the latest Apple Silicon `.dmg` from [**GitHub Releases**](https://github.com/ChrisBellew/mink/releases/latest), open it, and drag **Mink** into **Applications**.
+
+> **First launch (unsigned build):** Because releases are ad-hoc signed without an Apple Developer ID, macOS Gatekeeper will warn on first launch. Right-click **Mink.app** → **Open** (or in macOS Sequoia, allow it under **System Settings → Privacy & Security → Open Anyway**), or clear quarantine once:
+> ```sh
+> xattr -cr /Applications/Mink.app
+> ```
 
 ---
 
