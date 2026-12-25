@@ -50,7 +50,10 @@ jobs:
           echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
 
       - name: Build release binary
-        run: cargo build --release -p mink-app
+        run: |
+          CLANG_RT="$(clang --print-file-name=libclang_rt.osx.a)"
+          echo "Linking with clang runtime: ${CLANG_RT}"
+          RUSTFLAGS="${RUSTFLAGS:-} -C link-arg=${CLANG_RT}" cargo build --release -p mink-app
 
       - name: Verify deployment target
         run: otool -l target/release/mink | grep -A 3 LC_BUILD_VERSION
