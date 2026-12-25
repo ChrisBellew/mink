@@ -1,7 +1,7 @@
 <div align="center">
   <img src="assets/logo.svg" alt="Mink logo" width="84" height="84" />
   <h1>mink</h1>
-  <p>A fast, minimal, local-first AI engineering assistant for macOS.</p>
+  <p>A delightful, open harness for your favourite models.</p>
 
   <p>
     <a href="https://github.com/ChrisBellew/mink/releases/latest">
