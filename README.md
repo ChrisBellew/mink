@@ -33,7 +33,7 @@
 
   <br />
 
-  <img src="assets/hero.jpg" alt="Mink desktop app showcase" width="900" />
+  <img src="assets/hero.png" alt="Mink desktop app screenshot" width="900" />
 </div>
 
 <br />
