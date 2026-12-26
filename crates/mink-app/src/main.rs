@@ -1,4 +1,7 @@
-use mink_agent::{AgentEvent, AgentRuntime, ApprovalReply, TurnPresenter, TurnView, notify_macos};
+use mink_agent::{
+    AgentEvent, AgentRuntime, ApprovalReply, TurnPresenter, TurnView, compact_thread_history,
+    generate_thread_title, notify_macos, smart_thread_title,
+};
 use mink_index::{HybridIndex, codec};
 use mink_llm::{
     AA_INDEX_URL, AA_INDEX_VERSION, AnthropicProvider, CloudModelChoice, DL_CANCEL, DL_PAUSE,
@@ -10,7 +13,7 @@ use mink_llm::{
     system_ram_gb,
 };
 use mink_vault::{
-    Config, FolderAccess, MountedFolder, ProviderKind, Thread, TrustLevel, Vault, VaultEvent,
+    Config, MountedFolder, ProviderKind, Thread, TrustLevel, Vault, VaultEvent,
     VaultWatcher,
 };
 use serde::Deserialize;
@@ -44,12 +47,34 @@ enum UiCommand {
     },
     SelectThread { id: String },
     SelectThreadByRel { rel_path: String },
-    ForkThread,
+    ForkThread {
+        #[serde(default)]
+        up_to_index: Option<usize>,
+    },
+    CompactThread {
+        #[serde(default)]
+        thread_id: Option<String>,
+    },
+    RenameThread { id: String, title: String },
+    DeleteThread { id: String },
+    RevealThread { id: String },
+    OpenFilePath {
+        path: String,
+        #[serde(default)]
+        line: Option<usize>,
+    },
+    PickAttachment,
+    SaveAttachment {
+        name: String,
+        mime: String,
+        data_base64: String,
+    },
+    RefreshBalance,
     AddFolder,
     RemoveFolder { folder_id: String },
-    ToggleFolderAccess { folder_id: String },
     SetTrustLevel { level: TrustLevel },
     OpenFolderFinder { path: String },
+    SaveDraft { thread_id: String, text: String },
     SendMessage { text: String },
     RemoveQueued { thread_id: String, index: usize },
     SteerNow { thread_id: String, index: usize },
@@ -80,6 +105,7 @@ enum UiCommand {
     ToggleMaximize,
     CopyImageToClipboard { path: String },
     SaveImageAs { path: String },
+    OpenMediaInBrowser { path: String },
 }
 
 fn compact_turn_view_for_ipc(view: &TurnView) -> TurnView {
@@ -121,6 +147,79 @@ fn compact_turn_view_for_ipc(view: &TurnView) -> TurnView {
 mod tests {
     use super::*;
     use mink_vault::{ToolCallRecord, TurnStep};
+
+    #[test]
+    fn apply_cost_breakdown_rates_scales_to_provider_total() {
+        let mut bd = mink_vault::CostBreakdown::default();
+        bd.cache_reported = true;
+        bd.system.cached_tokens = 1000;
+        bd.tools.cached_tokens = 9000;
+        bd.messages.fresh_tokens = 2000;
+        bd.output.fresh_tokens = 1000;
+        apply_cost_breakdown_rates(&mut bd, Some((3.0, Some(0.3), 15.0)), Some(0.048));
+        assert_eq!(bd.input_rate_per_m, Some(3.0));
+        assert_eq!(bd.cached_rate_per_m, Some(0.3));
+        assert_eq!(bd.output_rate_per_m, Some(15.0));
+        let sum = bd.system.cached_cost_usd
+            + bd.tools.cached_cost_usd
+            + bd.messages.fresh_cost_usd
+            + bd.output.fresh_cost_usd;
+        assert!((sum - 0.048).abs() < 1e-9, "got {sum}");
+        assert!(bd.output.fresh_cost_usd > bd.messages.fresh_cost_usd);
+    }
+
+    #[test]
+    fn apply_cost_breakdown_rates_omits_guesses_when_rates_missing() {
+        let mut bd = mink_vault::CostBreakdown::default();
+        bd.cache_reported = true;
+        bd.system.cached_tokens = 1000;
+        bd.messages.fresh_tokens = 2000;
+        bd.output.fresh_tokens = 500;
+
+        // No catalog rates at all: do not invent 1 : 0.1 : 5 splits.
+        apply_cost_breakdown_rates(&mut bd, None, Some(0.05));
+        assert_eq!(bd.input_rate_per_m, None);
+        assert_eq!(bd.cached_rate_per_m, None);
+        assert_eq!(bd.output_rate_per_m, None);
+        assert_eq!(bd.system.cached_cost_usd, 0.0);
+        assert_eq!(bd.messages.fresh_cost_usd, 0.0);
+        assert_eq!(bd.output.fresh_cost_usd, 0.0);
+
+        // Cached tokens present, but catalog omits cache-read rate: do not guess 0.1x.
+        apply_cost_breakdown_rates(&mut bd, Some((3.0, None, 15.0)), Some(0.05));
+        assert_eq!(bd.input_rate_per_m, Some(3.0));
+        assert_eq!(bd.cached_rate_per_m, None);
+        assert_eq!(bd.output_rate_per_m, Some(15.0));
+        assert_eq!(bd.system.cached_cost_usd, 0.0);
+        assert_eq!(bd.messages.fresh_cost_usd, 0.0);
+        assert_eq!(bd.output.fresh_cost_usd, 0.0);
+
+        // No cached tokens: real input/output rates still produce honest row costs.
+        bd.system.cached_tokens = 0;
+        apply_cost_breakdown_rates(&mut bd, Some((3.0, None, 15.0)), Some(0.02));
+        let sum = bd.messages.fresh_cost_usd + bd.output.fresh_cost_usd;
+        assert!((sum - 0.02).abs() < 1e-9, "got {sum}");
+    }
+
+    #[test]
+    fn drafts_round_trip_and_remove_when_empty() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("mink-drafts-test-{}-{nanos}", std::process::id()));
+        let vault = Vault::new(dir.clone());
+        vault.ensure_layout().unwrap();
+        let mut map = HashMap::new();
+        map.insert("t1".to_string(), "half typed message".to_string());
+        save_drafts(&vault, &map);
+        assert_eq!(load_drafts(&vault).get("t1").map(String::as_str), Some("half typed message"));
+        map.clear();
+        save_drafts(&vault, &map);
+        assert!(!drafts_path(&vault).exists());
+        assert!(load_drafts(&vault).is_empty());
+        let _ = std::fs::remove_dir_all(dir);
+    }
 
     #[test]
     fn compact_turn_view_caps_args_and_total_output_budget() {
@@ -189,6 +288,33 @@ struct AppState {
     cloud_synced_live: bool,
     oauth_in_flight: Option<String>,
     provider_balance: Option<ProviderBalance>,
+    window_focused: bool,
+    drafts: HashMap<String, String>,
+}
+
+fn drafts_path(vault: &Vault) -> PathBuf {
+    vault.root.join("drafts.json")
+}
+
+fn load_drafts(vault: &Vault) -> HashMap<String, String> {
+    let Ok(raw) = std::fs::read_to_string(drafts_path(vault)) else {
+        return HashMap::new();
+    };
+    serde_json::from_str::<HashMap<String, String>>(&raw).unwrap_or_default()
+}
+
+fn save_drafts(vault: &Vault, drafts: &HashMap<String, String>) {
+    let path = drafts_path(vault);
+    if drafts.is_empty() {
+        let _ = std::fs::remove_file(path);
+        return;
+    }
+    if let Ok(json) = serde_json::to_string_pretty(drafts) {
+        let tmp = path.with_extension("json.tmp");
+        if std::fs::write(&tmp, json).is_ok() {
+            let _ = std::fs::rename(tmp, path);
+        }
+    }
 }
 
 impl AppState {
@@ -282,7 +408,6 @@ impl AppState {
                     "id": f.id,
                     "name": f.name,
                     "path": f.path,
-                    "access": f.access,
                     "file_count": count,
                     "files": files,
                     "is_mink_repo": is_mink_repo(root),
@@ -327,6 +452,7 @@ impl AppState {
             "partial_downloads": list_partial_downloads(&self.vault.models_dir()),
             "threads": threads,
             "active_thread": active,
+            "drafts": self.drafts,
             "agents_text": self.vault.read_agents().unwrap_or_default(),
             "skills": skills,
             "folders": self.folder_views(),
@@ -346,6 +472,79 @@ fn effective_context_tokens(config: &Config) -> usize {
 
 fn send_js(proxy: &EventLoopProxy<UserEvent>, val: Value) {
     let _ = proxy.send_event(UserEvent::JsEvent(val));
+}
+
+fn spawn_auto_title(
+    state: Arc<Mutex<AppState>>,
+    proxy: EventLoopProxy<UserEvent>,
+    thread: Thread,
+    user_text: String,
+    assistant_text: String,
+) {
+    let (rt, provider, expected_title, thread_id) = {
+        let st = match state.lock() {
+            Ok(g) => g,
+            Err(_) => return,
+        };
+        let Some(provider) = st.active_provider() else {
+            return;
+        };
+        (
+            st.rt.clone(),
+            provider,
+            thread.meta.title.clone(),
+            thread.meta.id.clone(),
+        )
+    };
+    rt.spawn(async move {
+        let Some(new_title) = generate_thread_title(provider, &user_text, &assistant_text).await
+        else {
+            return;
+        };
+        if new_title == expected_title {
+            return;
+        }
+        let updated = {
+            let mut st = match state.lock() {
+                Ok(g) => g,
+                Err(_) => return,
+            };
+            let Some(path) = find_thread_path_by_id(&st.vault, &thread_id) else {
+                return;
+            };
+            let Ok(mut loaded) = st.vault.load_thread(&path) else {
+                return;
+            };
+            // Don't overwrite if the user manually renamed it in the meantime.
+            if loaded.meta.title != expected_title {
+                return;
+            }
+            loaded.meta.title = new_title;
+            if st.vault.save_thread(&mut loaded).is_err() {
+                return;
+            }
+            if st
+                .active_thread
+                .as_ref()
+                .is_some_and(|a| a.meta.id == thread_id)
+            {
+                st.active_thread = Some(loaded.clone());
+            }
+            let threads = st.vault.list_threads().unwrap_or_default();
+            let active_meta = st.active_thread.as_ref().map(|a| a.meta.clone());
+            Some((threads, active_meta))
+        };
+        if let Some((threads, active_meta)) = updated {
+            send_js(
+                &proxy,
+                json!({
+                    "type": "threads_updated",
+                    "threads": threads,
+                    "active_meta": active_meta,
+                }),
+            );
+        }
+    });
 }
 
 fn spawn_balance_refresh(state: Arc<Mutex<AppState>>, proxy: EventLoopProxy<UserEvent>) {
@@ -390,14 +589,12 @@ fn spawn_balance_refresh(state: Arc<Mutex<AppState>>, proxy: EventLoopProxy<User
     });
 }
 
-fn estimate_cloud_cost_usd(
+fn lookup_cloud_rates(
     config: &Config,
     catalog: &[CloudModelChoice],
     choices: &[CloudModelChoice],
-    prompt_tokens: usize,
-    completion_tokens: usize,
-) -> Option<f64> {
-    if config.provider != ProviderKind::Cloud || (prompt_tokens == 0 && completion_tokens == 0) {
+) -> Option<(f64, Option<f64>, f64)> {
+    if config.provider != ProviderKind::Cloud {
         return None;
     }
     let provider = if config.cloud.active_provider.is_empty() {
@@ -414,19 +611,137 @@ fn estimate_cloud_cost_usd(
         .iter()
         .chain(choices.iter())
         .find(|c| c.provider == provider && c.model_id == model_id)?;
-    let est = if matched.price_in_per_m > 0.0 || matched.price_out_per_m > 0.0 {
-        (prompt_tokens as f64 * matched.price_in_per_m
-            + completion_tokens as f64 * matched.price_out_per_m)
-            / 1_000_000.0
+    let (in_rate, out_rate) = if matched.price_in_per_m > 0.0 || matched.price_out_per_m > 0.0 {
+        (matched.price_in_per_m, matched.price_out_per_m)
     } else if matched.price_per_m > 0.0 {
-        ((prompt_tokens + completion_tokens) as f64 * matched.price_per_m) / 1_000_000.0
+        (matched.price_per_m, matched.price_per_m)
     } else {
         return None;
     };
+    let cache_rate = (matched.price_cache_read_per_m > 0.0).then_some(matched.price_cache_read_per_m);
+    Some((in_rate, cache_rate, out_rate))
+}
+
+fn estimate_cloud_cost_usd(
+    config: &Config,
+    catalog: &[CloudModelChoice],
+    choices: &[CloudModelChoice],
+    prompt_tokens: usize,
+    cached_prompt_tokens: usize,
+    completion_tokens: usize,
+) -> Option<f64> {
+    if prompt_tokens == 0 && completion_tokens == 0 {
+        return None;
+    }
+    let (in_rate, cache_rate, out_rate) = lookup_cloud_rates(config, catalog, choices)?;
+    let cached = cached_prompt_tokens.min(prompt_tokens);
+    let fresh = prompt_tokens - cached;
+    let cached_cost = if cached > 0 {
+        cached as f64 * cache_rate?
+    } else {
+        0.0
+    };
+    let est = (fresh as f64 * in_rate + cached_cost + completion_tokens as f64 * out_rate)
+        / 1_000_000.0;
     if est.is_finite() && est > 0.0 {
         Some(est)
     } else {
         None
+    }
+}
+
+fn apply_cost_breakdown_rates(
+    bd: &mut mink_vault::CostBreakdown,
+    rates: Option<(f64, Option<f64>, f64)>,
+    provider_cost_usd: Option<f64>,
+) {
+    let clear_costs = |bd: &mut mink_vault::CostBreakdown| {
+        for row in [
+            &mut bd.system,
+            &mut bd.agents_md,
+            &mut bd.skills,
+            &mut bd.tools,
+            &mut bd.summary,
+            &mut bd.messages,
+            &mut bd.tool_output,
+            &mut bd.output,
+            &mut bd.thinking,
+        ] {
+            row.cached_cost_usd = 0.0;
+            row.fresh_cost_usd = 0.0;
+        }
+    };
+
+    let Some((in_rate, cache_rate_opt, out_rate)) = rates else {
+        bd.input_rate_per_m = None;
+        bd.cached_rate_per_m = None;
+        bd.output_rate_per_m = None;
+        clear_costs(bd);
+        return;
+    };
+
+    bd.input_rate_per_m = Some(in_rate);
+    bd.cached_rate_per_m = cache_rate_opt;
+    bd.output_rate_per_m = Some(out_rate);
+
+    let any_cached = [
+        &bd.system,
+        &bd.agents_md,
+        &bd.skills,
+        &bd.tools,
+        &bd.summary,
+        &bd.messages,
+        &bd.tool_output,
+    ]
+    .iter()
+    .any(|r| r.cached_tokens > 0);
+
+    if any_cached && cache_rate_opt.is_none() {
+        clear_costs(bd);
+        return;
+    }
+
+    let cache_rate = cache_rate_opt.unwrap_or(0.0);
+    let mut raw_total = 0.0f64;
+    for row in [
+        &mut bd.system,
+        &mut bd.agents_md,
+        &mut bd.skills,
+        &mut bd.tools,
+        &mut bd.summary,
+        &mut bd.messages,
+        &mut bd.tool_output,
+    ] {
+        row.cached_cost_usd = (row.cached_tokens as f64 * cache_rate) / 1_000_000.0;
+        row.fresh_cost_usd = (row.fresh_tokens as f64 * in_rate) / 1_000_000.0;
+        raw_total += row.cached_cost_usd + row.fresh_cost_usd;
+    }
+    for row in [&mut bd.output, &mut bd.thinking] {
+        row.cached_cost_usd = 0.0;
+        row.fresh_cost_usd = (row.fresh_tokens as f64 * out_rate) / 1_000_000.0;
+        raw_total += row.fresh_cost_usd;
+    }
+
+    if let Some(actual) = provider_cost_usd
+        && actual.is_finite()
+        && actual > 0.0
+        && raw_total > 0.0
+    {
+        let scale = actual / raw_total;
+        for row in [
+            &mut bd.system,
+            &mut bd.agents_md,
+            &mut bd.skills,
+            &mut bd.tools,
+            &mut bd.summary,
+            &mut bd.messages,
+            &mut bd.tool_output,
+            &mut bd.output,
+            &mut bd.thinking,
+        ] {
+            row.cached_cost_usd *= scale;
+            row.fresh_cost_usd *= scale;
+        }
     }
 }
 
@@ -606,6 +921,7 @@ fn main() {
     let vault = Vault::new(Vault::default_root());
     let _ = vault.ensure_layout();
     let config = vault.load_config().unwrap_or_default();
+    let drafts = load_drafts(&vault);
     let mut idx = codec::load_or_new(&vault.index_path());
     if idx.sync_vault(&vault.root, None).unwrap_or(false) {
         let _ = codec::save(&vault.index_path(), &idx);
@@ -652,6 +968,8 @@ fn main() {
         cloud_synced_live: false,
         oauth_in_flight: None,
         provider_balance: None,
+        window_focused: true,
+        drafts,
         turn_presenters: HashMap::new(),
         suppressed_auto_dequeue: std::collections::HashSet::new(),
     }));
@@ -764,20 +1082,23 @@ fn main() {
                         ref summary,
                         ..
                     } => {
-                        let view = if let Ok(mut st) = state_ev.lock() {
+                        let (view, should_notify) = if let Ok(mut st) = state_ev.lock() {
                             let presenter = st
                                 .turn_presenters
                                 .entry(thread_id.clone())
                                 .or_insert_with(|| TurnPresenter::new(thread_id.clone()));
                             presenter.apply_event(&ev);
-                            Some(compact_turn_view_for_ipc(presenter.view()))
+                            (Some(compact_turn_view_for_ipc(presenter.view())), !st.window_focused)
                         } else {
-                            None
+                            (None, false)
                         };
                         if let AgentEvent::ApprovalRequested { responder, .. } = ev {
                             if let Ok(mut st) = state_ev.lock() {
                                 st.pending_approvals.insert(call_id.clone(), responder);
                             }
+                        }
+                        if should_notify {
+                            notify_macos("Mink — Approval needed", summary);
                         }
                         if let Some(view) = view {
                             send_js(
@@ -846,24 +1167,41 @@ fn main() {
                         mut thread,
                         cancelled,
                     } => {
-                        let (threads, is_active, next_turn) = {
+                        let (threads, is_active, window_focused, next_turn) = {
                             let mut st = state_ev.lock().unwrap();
                             st.turn_presenters.remove(&thread_id);
                             if let Some(last) = thread.messages.last_mut()
                                 && last.role == mink_vault::MessageRole::Assistant
-                                && last.cost_usd.is_none()
                             {
-                                let pt = last.prompt_tokens.unwrap_or(0);
-                                let ct = last.completion_tokens.unwrap_or(0);
-                                if let Some(est) = estimate_cloud_cost_usd(
+                                let mut dirty = false;
+                                let rates = lookup_cloud_rates(
                                     &st.config,
                                     &st.cloud_catalog,
                                     &st.cloud_choices,
-                                    pt,
-                                    ct,
-                                ) {
-                                    last.cost_usd = Some(est);
-                                    last.cost_estimated = Some(true);
+                                );
+                                if last.cost_usd.is_none() {
+                                    let pt = last.prompt_tokens.unwrap_or(0);
+                                    let cached = last.cached_prompt_tokens.unwrap_or(0);
+                                    let ct = last.completion_tokens.unwrap_or(0);
+                                    if let Some(est) = estimate_cloud_cost_usd(
+                                        &st.config,
+                                        &st.cloud_catalog,
+                                        &st.cloud_choices,
+                                        pt,
+                                        cached,
+                                        ct,
+                                    ) {
+                                        last.cost_usd = Some(est);
+                                        last.cost_estimated = Some(true);
+                                        dirty = true;
+                                    }
+                                }
+                                let final_cost = last.cost_usd;
+                                if let Some(ref mut bd) = last.cost_breakdown {
+                                    apply_cost_breakdown_rates(bd, rates, final_cost);
+                                    dirty = true;
+                                }
+                                if dirty {
                                     let _ = st.vault.save_thread(&mut thread);
                                 }
                             }
@@ -881,7 +1219,7 @@ fn main() {
                                         st.agent.pop_next_queued(&thread_id)
                                 {
                                     st.suppressed_auto_dequeue.remove(&thread_id);
-                let ctx_tokens = if st.config.provider == ProviderKind::Cloud {
+                                    let ctx_tokens = if st.config.provider == ProviderKind::Cloud {
                                         st.config.context_tokens.max(128_000)
                                     } else {
                                         st.config.context_tokens
@@ -909,10 +1247,31 @@ fn main() {
                             } else {
                                 None
                             };
-                            (st.vault.list_threads().unwrap_or_default(), active, next_turn)
+                            (
+                                st.vault.list_threads().unwrap_or_default(),
+                                active,
+                                st.window_focused,
+                                next_turn,
+                            )
                         };
-                        if !is_active {
+                        if !cancelled && (!is_active || !window_focused) {
                             notify_macos("Mink", &format!("Finished: {}", thread.meta.title));
+                        }
+                        if !cancelled
+                            && next_turn.is_none()
+                            && thread.messages.len() == 2
+                            && thread.messages[0].role == mink_vault::MessageRole::User
+                            && thread.messages[1].role == mink_vault::MessageRole::Assistant
+                            && !thread.messages[1].content.trim().is_empty()
+                            && thread.meta.title == smart_thread_title(&thread.messages[0].content)
+                        {
+                            spawn_auto_title(
+                                state_ev.clone(),
+                                proxy_ev.clone(),
+                                thread.clone(),
+                                thread.messages[0].content.clone(),
+                                thread.messages[1].content.clone(),
+                            );
                         }
                         send_js(
                             &proxy_ev,
@@ -1066,14 +1425,28 @@ fn main() {
                 std::path::PathBuf::new()
             };
             if safe && let Ok(bytes) = std::fs::read(&full) {
-                let mime = match full.extension().and_then(|e| e.to_str()) {
+                let ext = full
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .map(|s| s.to_ascii_lowercase());
+                let mime = match ext.as_deref() {
                     Some("jpg") | Some("jpeg") => "image/jpeg",
                     Some("webp") => "image/webp",
+                    Some("gif") => "image/gif",
+                    Some("svg") => "image/svg+xml",
+                    Some("html") | Some("htm") => "text/html; charset=utf-8",
                     _ => "image/png",
                 };
-                wry::http::Response::builder()
+                let mut builder = wry::http::Response::builder()
                     .status(200)
-                    .header("Content-Type", mime)
+                    .header("Content-Type", mime);
+                if matches!(ext.as_deref(), Some("html") | Some("htm")) {
+                    builder = builder.header(
+                        "Content-Security-Policy",
+                        "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:;",
+                    );
+                }
+                builder
                     .body(std::borrow::Cow::Owned(bytes))
                     .unwrap()
             } else {
@@ -1099,6 +1472,14 @@ fn main() {
                 event: WindowEvent::CloseRequested,
                 ..
             } => *control_flow = ControlFlow::Exit,
+            Event::WindowEvent {
+                event: WindowEvent::Focused(focused),
+                ..
+            } => {
+                if let Ok(mut st) = state.lock() {
+                    st.window_focused = focused;
+                }
+            }
             Event::UserEvent(UserEvent::JsEvent(val)) => {
                 let script = format!("window.__minkEvent({val})");
                 let _ = webview.evaluate_script(&script);
@@ -1175,7 +1556,6 @@ fn handle_command(cmd: UiCommand, state: &Arc<Mutex<AppState>>, proxy: &EventLoo
                         id,
                         name,
                         path: clean,
-                        access: FolderAccess::ReadWrite,
                     });
                     let _ = st.vault.save_config(&st.config);
                 }
@@ -1187,32 +1567,6 @@ fn handle_command(cmd: UiCommand, state: &Arc<Mutex<AppState>>, proxy: &EventLoo
             let mut st = state.lock().unwrap();
             st.config.folders.retain(|f| f.id != folder_id);
             let _ = st.vault.save_config(&st.config);
-            let snap = st.snapshot_json();
-            send_js(proxy, json!({ "type": "init", "state": snap }));
-        }
-        UiCommand::ToggleFolderAccess { folder_id } => {
-            let mut st = state.lock().unwrap();
-            let mut new_access = None;
-            for f in &mut st.config.folders {
-                if f.id == folder_id {
-                    f.access = match f.access {
-                        FolderAccess::ReadOnly => FolderAccess::ReadWrite,
-                        FolderAccess::ReadWrite => FolderAccess::ReadOnly,
-                    };
-                    new_access = Some(f.access);
-                    break;
-                }
-            }
-            let _ = st.vault.save_config(&st.config);
-            let vault = st.vault.clone();
-            if new_access == Some(FolderAccess::ReadOnly)
-                && let Some(ref mut t) = st.active_thread
-                && t.meta.folder_id.as_deref() == Some(folder_id.as_str())
-            {
-                t.meta.trust_level = Some(TrustLevel::ReadOnly);
-                t.meta.auto_approve = false;
-                let _ = vault.save_thread(t);
-            }
             let snap = st.snapshot_json();
             send_js(proxy, json!({ "type": "init", "state": snap }));
         }
@@ -1240,23 +1594,52 @@ fn handle_command(cmd: UiCommand, state: &Arc<Mutex<AppState>>, proxy: &EventLoo
                     st.vault.media_dir().join(rel)
                 };
                 if full.exists() {
-                    let class = match full
+                    let ext = full
                         .extension()
                         .and_then(|e| e.to_str())
-                        .map(|s| s.to_ascii_lowercase())
-                        .as_deref()
-                    {
-                        Some("jpg") | Some("jpeg") => "«class JPEG»",
-                        _ => "«class PNGf»",
-                    };
-                    let script = format!(
-                        "set the clipboard to (read (POSIX file {:?}) as {class})",
-                        full.to_string_lossy()
-                    );
-                    let _ = std::process::Command::new("osascript")
-                        .arg("-e")
-                        .arg(script)
-                        .spawn();
+                        .map(|s| s.to_ascii_lowercase());
+                    if matches!(ext.as_deref(), Some("html") | Some("htm")) {
+                        if let Ok(bytes) = std::fs::read(&full)
+                            && let Ok(mut child) = std::process::Command::new("pbcopy")
+                                .stdin(std::process::Stdio::piped())
+                                .spawn()
+                        {
+                            use std::io::Write;
+                            if let Some(mut stdin) = child.stdin.take() {
+                                let _ = stdin.write_all(&bytes);
+                            }
+                            let _ = child.wait();
+                        }
+                    } else {
+                        let class = match ext.as_deref() {
+                            Some("jpg") | Some("jpeg") => "«class JPEG»",
+                            _ => "«class PNGf»",
+                        };
+                        let script = format!(
+                            "set the clipboard to (read (POSIX file {:?}) as {class})",
+                            full.to_string_lossy()
+                        );
+                        let _ = std::process::Command::new("osascript")
+                            .arg("-e")
+                            .arg(script)
+                            .spawn();
+                    }
+                }
+            }
+        }
+        UiCommand::OpenMediaInBrowser { path } => {
+            let rel = path.trim_start_matches("media/");
+            if !rel.is_empty() && !rel.contains("..") && !rel.contains('/') && !rel.contains('\\') {
+                let full = {
+                    let st = state.lock().unwrap();
+                    st.vault.media_dir().join(rel)
+                };
+                let ext = full
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .map(|s| s.to_ascii_lowercase());
+                if full.exists() && matches!(ext.as_deref(), Some("html") | Some("htm")) {
+                    let _ = std::process::Command::new("open").arg(full).spawn();
                 }
             }
         }
@@ -1268,13 +1651,22 @@ fn handle_command(cmd: UiCommand, state: &Arc<Mutex<AppState>>, proxy: &EventLoo
                     st.vault.media_dir().join(rel)
                 };
                 if full.exists() {
+                    let is_html = full
+                        .extension()
+                        .and_then(|e| e.to_str())
+                        .is_some_and(|s| s.eq_ignore_ascii_case("html") || s.eq_ignore_ascii_case("htm"));
                     let default_name = full
                         .file_name()
                         .and_then(|n| n.to_str())
-                        .unwrap_or("image.png")
+                        .unwrap_or(if is_html { "artifact.html" } else { "image.png" })
                         .to_string();
+                    let prompt = if is_html {
+                        "Save HTML artifact"
+                    } else {
+                        "Save image"
+                    };
                     let script = format!(
-                        "POSIX path of (choose file name with prompt \"Save image\" default name {:?})",
+                        "POSIX path of (choose file name with prompt \"{prompt}\" default name {:?})",
                         default_name
                     );
                     if let Ok(out) = std::process::Command::new("osascript")
@@ -1315,16 +1707,318 @@ fn handle_command(cmd: UiCommand, state: &Arc<Mutex<AppState>>, proxy: &EventLoo
             let snap = st.snapshot_json();
             send_js(proxy, json!({ "type": "init", "state": snap }));
         }
-        UiCommand::ForkThread => {
+        UiCommand::ForkThread { up_to_index } => {
             let mut st = state.lock().unwrap();
             if let Some(ref src) = st.active_thread {
                 let last = src.messages.len().saturating_sub(1);
-                if let Ok(forked) = st.vault.fork_thread(src, last) {
+                let idx = up_to_index.map(|i| i.min(last)).unwrap_or(last);
+                if let Ok(forked) = st.vault.fork_thread(src, idx) {
                     st.active_thread = Some(forked);
                 }
             }
             let snap = st.snapshot_json();
             send_js(proxy, json!({ "type": "init", "state": snap }));
+        }
+        UiCommand::CompactThread { thread_id } => {
+            let (rt, vault, provider, thread, max_context_tokens, tid) = {
+                let st = state.lock().unwrap();
+                let target_thread = match thread_id.as_deref() {
+                    Some(req_id) => st
+                        .active_thread
+                        .as_ref()
+                        .filter(|t| t.meta.id == req_id)
+                        .cloned()
+                        .or_else(|| {
+                            find_thread_path_by_id(&st.vault, req_id)
+                                .and_then(|p| st.vault.load_thread(&p).ok())
+                        }),
+                    None => st.active_thread.clone(),
+                };
+                let Some(thread) = target_thread else {
+                    return;
+                };
+                let tid = thread.meta.id.clone();
+                if st.turn_presenters.contains_key(&tid) {
+                    send_js(
+                        proxy,
+                        json!({
+                            "type": "compact_finished",
+                            "thread_id": tid,
+                            "error": "Wait for the current turn to finish before compacting.",
+                        }),
+                    );
+                    return;
+                }
+                let Some(provider) = st.active_provider() else {
+                    send_js(
+                        proxy,
+                        json!({
+                            "type": "compact_finished",
+                            "thread_id": tid,
+                            "error": "No model provider configured.",
+                        }),
+                    );
+                    return;
+                };
+                (
+                    st.rt.clone(),
+                    st.vault.clone(),
+                    provider,
+                    thread,
+                    effective_context_tokens(&st.config),
+                    tid,
+                )
+            };
+            send_js(proxy, json!({ "type": "compact_started", "thread_id": tid }));
+            let state_c = state.clone();
+            let proxy_c = proxy.clone();
+            rt.spawn(async move {
+                match compact_thread_history(&vault, provider, &thread, max_context_tokens).await {
+                    Ok(Some(outcome)) => {
+                        let updated = {
+                            let mut st = state_c.lock().unwrap();
+                            let Some(path) = find_thread_path_by_id(&st.vault, &tid) else {
+                                return;
+                            };
+                            let Ok(mut loaded) = st.vault.load_thread(&path) else {
+                                return;
+                            };
+                            if loaded.messages.len() < outcome.compact_upto {
+                                None
+                            } else {
+                                loaded.meta.compact_summary = Some(outcome.summary);
+                                loaded.meta.compact_upto = Some(outcome.compact_upto);
+                                loaded.meta.context_used = Some(outcome.used_tokens);
+                                loaded.meta.context_max = Some(outcome.max_tokens);
+                                loaded.meta.compaction_count = Some(outcome.compaction_count);
+                                if st.vault.save_thread(&mut loaded).is_ok() {
+                                    if st
+                                        .active_thread
+                                        .as_ref()
+                                        .is_some_and(|a| a.meta.id == tid)
+                                    {
+                                        st.active_thread = Some(loaded);
+                                    }
+                                    Some((
+                                        outcome.used_tokens,
+                                        outcome.max_tokens,
+                                        outcome.compaction_count,
+                                        outcome.compact_upto,
+                                    ))
+                                } else {
+                                    None
+                                }
+                            }
+                        };
+                        if let Some((used_tokens, max_tokens, compaction_count, compact_upto)) =
+                            updated
+                        {
+                            send_js(
+                                &proxy_c,
+                                json!({
+                                    "type": "context_updated",
+                                    "thread_id": tid,
+                                    "used_tokens": used_tokens,
+                                    "max_tokens": max_tokens,
+                                    "compacted": true,
+                                    "compaction_count": compaction_count,
+                                    "compact_upto": compact_upto,
+                                }),
+                            );
+                        }
+                        send_js(
+                            &proxy_c,
+                            json!({ "type": "compact_finished", "thread_id": tid }),
+                        );
+                    }
+                    Ok(None) => {
+                        send_js(
+                            &proxy_c,
+                            json!({ "type": "compact_finished", "thread_id": tid }),
+                        );
+                    }
+                    Err(e) => {
+                        send_js(
+                            &proxy_c,
+                            json!({
+                                "type": "compact_finished",
+                                "thread_id": tid,
+                                "error": e.to_string(),
+                            }),
+                        );
+                    }
+                }
+            });
+        }
+        UiCommand::RenameThread { id, title } => {
+            let clean = title.trim().to_string();
+            if !clean.is_empty() {
+                let mut st = state.lock().unwrap();
+                if let Some(path) = find_thread_path_by_id(&st.vault, &id)
+                    && let Ok(mut t) = st.vault.load_thread(&path)
+                {
+                    t.meta.title = clean.clone();
+                    let _ = st.vault.save_thread(&mut t);
+                    if st.active_thread.as_ref().is_some_and(|a| a.meta.id == id) {
+                        st.active_thread = Some(t);
+                    }
+                    let threads = st.vault.list_threads().unwrap_or_default();
+                    let active_meta = st.active_thread.as_ref().map(|a| a.meta.clone());
+                    send_js(
+                        proxy,
+                        json!({
+                            "type": "threads_updated",
+                            "threads": threads,
+                            "active_meta": active_meta,
+                        }),
+                    );
+                }
+            }
+        }
+        UiCommand::DeleteThread { id } => {
+            let mut st = state.lock().unwrap();
+            st.turn_presenters.remove(&id);
+            st.suppressed_auto_dequeue.insert(id.clone());
+            st.agent.cancel_thread(&id);
+            if st.drafts.remove(&id).is_some() {
+                save_drafts(&st.vault, &st.drafts);
+            }
+            if let Some(path) = find_thread_path_by_id(&st.vault, &id) {
+                let _ = st.vault.delete_thread(&path);
+            }
+            if st.active_thread.as_ref().is_some_and(|a| a.meta.id == id) {
+                let next_id = st
+                    .vault
+                    .list_threads()
+                    .unwrap_or_default()
+                    .into_iter()
+                    .next()
+                    .map(|m| m.id);
+                st.active_thread = next_id
+                    .and_then(|nid| find_thread_path_by_id(&st.vault, &nid))
+                    .and_then(|p| st.vault.load_thread(&p).ok());
+            }
+            let snap = st.snapshot_json();
+            send_js(proxy, json!({ "type": "init", "state": snap }));
+        }
+        UiCommand::RevealThread { id } => {
+            let path = {
+                let st = state.lock().unwrap();
+                find_thread_path_by_id(&st.vault, &id)
+            };
+            if let Some(p) = path {
+                let _ = std::process::Command::new("open").arg("-R").arg(p).spawn();
+            }
+        }
+        UiCommand::OpenFilePath { path, line } => {
+            let target = {
+                let st = state.lock().unwrap();
+                resolve_open_target(&st, &path)
+            };
+            if let Some(resolved) = target {
+                open_file_in_editor_or_finder(&resolved, line);
+            }
+        }
+        UiCommand::PickAttachment => {
+            let state_clone = state.clone();
+            let proxy_clone = proxy.clone();
+            std::thread::spawn(move || {
+                let script = r#"set chosen to choose file with prompt "Attach files or images" with multiple selections allowed
+set out to ""
+repeat with f in chosen
+  set out to out & (POSIX path of f) & linefeed
+end repeat
+return out"#;
+                let Ok(out) = std::process::Command::new("osascript")
+                    .arg("-e")
+                    .arg(script)
+                    .output()
+                else {
+                    return;
+                };
+                if !out.status.success() {
+                    return;
+                }
+                let raw = String::from_utf8_lossy(&out.stdout);
+                let media_dir = {
+                    let st = state_clone.lock().unwrap();
+                    st.vault.media_dir()
+                };
+                let mut added = Vec::new();
+                for line in raw.lines() {
+                    let clean = line.trim();
+                    if clean.is_empty() {
+                        continue;
+                    }
+                    let src = Path::new(clean);
+                    if !src.exists() {
+                        continue;
+                    }
+                    let name = src
+                        .file_name()
+                        .map(|n| n.to_string_lossy().to_string())
+                        .unwrap_or_else(|| "attachment".to_string());
+                    let ext = src
+                        .extension()
+                        .and_then(|e| e.to_str())
+                        .unwrap_or("")
+                        .to_ascii_lowercase();
+                    if is_image_ext(&ext) {
+                        if let Ok(bytes) = std::fs::read(src)
+                            && let Ok(item) = save_attachment_bytes(&media_dir, &name, &ext, &bytes)
+                        {
+                            added.push(item);
+                        }
+                    } else {
+                        added.push(json!({
+                            "id": format!("file-{}", next_attach_seq()),
+                            "name": name,
+                            "path": clean,
+                            "is_image": false,
+                            "mime": "",
+                        }));
+                    }
+                }
+                if !added.is_empty() {
+                    send_js(&proxy_clone, json!({ "type": "attachments_added", "items": added }));
+                }
+            });
+        }
+        UiCommand::SaveAttachment {
+            name,
+            mime,
+            data_base64,
+        } => {
+            let media_dir = {
+                let st = state.lock().unwrap();
+                st.vault.media_dir()
+            };
+            if let Ok(bytes) = decode_base64(&data_base64) {
+                let ext = ext_from_name_or_mime(&name, &mime);
+                if let Ok(item) = save_attachment_bytes(&media_dir, &name, &ext, &bytes) {
+                    send_js(proxy, json!({ "type": "attachments_added", "items": [item] }));
+                }
+            }
+        }
+        UiCommand::RefreshBalance => {
+            spawn_balance_refresh(state.clone(), proxy.clone());
+        }
+        UiCommand::SaveDraft { thread_id, text } => {
+            let mut st = state.lock().unwrap();
+            if thread_id.is_empty() {
+                return;
+            }
+            let changed = if text.is_empty() {
+                st.drafts.remove(&thread_id).is_some()
+            } else if st.drafts.get(&thread_id).map(|s| s.as_str()) != Some(text.as_str()) {
+                st.drafts.insert(thread_id, text);
+                true
+            } else {
+                false
+            };
+            if changed {
+                save_drafts(&st.vault, &st.drafts);
+            }
         }
         UiCommand::SendMessage { text } => {
             let mut st = state.lock().unwrap();
@@ -1339,6 +2033,9 @@ fn handle_command(cmd: UiCommand, state: &Arc<Mutex<AppState>>, proxy: &EventLoo
             }
             if let Some(thread) = st.active_thread.clone() {
                 let tid = thread.meta.id.clone();
+                if st.drafts.remove(&tid).is_some() {
+                    save_drafts(&st.vault, &st.drafts);
+                }
                 if st.agent.is_running(&tid) {
                     let queued = st.agent.enqueue_steer(&tid, text);
                     send_js(
@@ -1359,13 +2056,13 @@ fn handle_command(cmd: UiCommand, state: &Arc<Mutex<AppState>>, proxy: &EventLoo
                 let tx = st.event_tx.clone();
                 let mut meta_preview = thread.meta.clone();
                 if meta_preview.title == "New Thread" || meta_preview.title.trim().is_empty() {
-                    let title: String = text.lines().next().unwrap_or("Chat").chars().take(48).collect();
-                    if !title.is_empty() {
-                        meta_preview.title = title;
-                    }
+                    meta_preview.title = smart_thread_title(&text);
                 }
                 let existing_msgs = thread.messages.clone();
-                let threads = st.vault.list_threads().unwrap_or_default();
+                let mut threads = st.vault.list_threads().unwrap_or_default();
+                if let Some(entry) = threads.iter_mut().find(|m| m.id == tid) {
+                    entry.title = meta_preview.title.clone();
+                }
                 let presenter = TurnPresenter::new(tid.clone());
                 let view = presenter.view().clone();
                 st.turn_presenters.insert(tid.clone(), presenter);
@@ -2122,6 +2819,196 @@ fn handle_command(cmd: UiCommand, state: &Arc<Mutex<AppState>>, proxy: &EventLoo
         }
         UiCommand::DragWindow | UiCommand::ToggleMaximize => {}
     }
+}
+
+static ATTACH_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+fn next_attach_seq() -> u64 {
+    let ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    let seq = ATTACH_SEQ.fetch_add(1, Ordering::Relaxed);
+    ms.wrapping_mul(1000).wrapping_add(seq % 1000)
+}
+
+fn find_thread_path_by_id(vault: &Vault, id: &str) -> Option<PathBuf> {
+    let rd = std::fs::read_dir(vault.threads_dir()).ok()?;
+    for entry in rd.flatten() {
+        let p = entry.path();
+        if let Ok(t) = vault.load_thread(&p)
+            && t.meta.id == id
+        {
+            return Some(p);
+        }
+    }
+    None
+}
+
+fn resolve_open_target(st: &AppState, raw: &str) -> Option<PathBuf> {
+    let cleaned = raw.trim();
+    if cleaned.is_empty() {
+        return None;
+    }
+    let expanded = if let Some(rest) = cleaned.strip_prefix("~/") {
+        let home = std::env::var("HOME").ok()?;
+        PathBuf::from(home).join(rest)
+    } else {
+        PathBuf::from(cleaned)
+    };
+    if expanded.is_absolute() && expanded.exists() {
+        return Some(expanded);
+    }
+    if let Some(ref t) = st.active_thread
+        && let Some(ref fid) = t.meta.folder_id
+        && let Some(folder) = st.config.folders.iter().find(|f| f.id == *fid)
+    {
+        let cand = Path::new(&folder.path).join(cleaned);
+        if cand.exists() {
+            return Some(cand);
+        }
+    }
+    for folder in &st.config.folders {
+        let cand = Path::new(&folder.path).join(cleaned);
+        if cand.exists() {
+            return Some(cand);
+        }
+    }
+    let in_vault = st.vault.root.join(cleaned);
+    if in_vault.exists() {
+        return Some(in_vault);
+    }
+    None
+}
+
+fn open_file_in_editor_or_finder(path: &Path, line: Option<usize>) {
+    if path.is_dir() {
+        let _ = std::process::Command::new("open").arg(path).spawn();
+        return;
+    }
+    if let Some(ln) = line {
+        for (bin, arg_fmt) in [
+            ("zed", format!("{}:{ln}", path.display())),
+            ("cursor", format!("{}:{ln}", path.display())),
+            ("code", format!("{}:{ln}", path.display())),
+        ] {
+            let mut cmd = std::process::Command::new(bin);
+            if bin == "zed" {
+                cmd.arg(&arg_fmt);
+            } else {
+                cmd.arg("-g").arg(&arg_fmt);
+            }
+            if cmd.spawn().is_ok() {
+                return;
+            }
+        }
+    }
+    let _ = std::process::Command::new("open").arg("-R").arg(path).spawn();
+}
+
+fn is_image_ext(ext: &str) -> bool {
+    matches!(ext, "png" | "jpg" | "jpeg" | "webp" | "gif" | "svg")
+}
+
+fn ext_from_name_or_mime(name: &str, mime: &str) -> String {
+    if let Some(ext) = Path::new(name)
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .filter(|s| !s.is_empty() && s.len() <= 8 && s.chars().all(|c| c.is_ascii_alphanumeric()))
+    {
+        return ext;
+    }
+    match mime.to_ascii_lowercase().as_str() {
+        "image/png" => "png",
+        "image/jpeg" | "image/jpg" => "jpg",
+        "image/webp" => "webp",
+        "image/gif" => "gif",
+        "image/svg+xml" => "svg",
+        "application/pdf" => "pdf",
+        "text/plain" => "txt",
+        "text/markdown" => "md",
+        _ => "bin",
+    }
+    .to_string()
+}
+
+fn save_attachment_bytes(media_dir: &Path, name: &str, ext: &str, bytes: &[u8]) -> anyhow::Result<Value> {
+    std::fs::create_dir_all(media_dir)?;
+    let seq = next_attach_seq();
+    let is_img = is_image_ext(ext);
+    let safe_ext = if ext.is_empty() { "bin" } else { ext };
+    let stem_clean: String = Path::new(name)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("file")
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+        .take(24)
+        .collect();
+    let stem = if stem_clean.is_empty() { "attach" } else { &stem_clean };
+    let filename = format!("{stem}-{seq}.{safe_ext}");
+    let full = media_dir.join(&filename);
+    std::fs::write(&full, bytes)?;
+    let mime = match safe_ext {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "webp" => "image/webp",
+        "gif" => "image/gif",
+        "svg" => "image/svg+xml",
+        _ => "",
+    };
+    let display_path = if is_img {
+        format!("media/{filename}")
+    } else {
+        full.to_string_lossy().to_string()
+    };
+    Ok(json!({
+        "id": format!("att-{seq}"),
+        "name": name,
+        "path": display_path,
+        "is_image": is_img,
+        "mime": mime,
+    }))
+}
+
+fn decode_base64(input: &str) -> Result<Vec<u8>, &'static str> {
+    let clean: Vec<u8> = input
+        .bytes()
+        .filter(|b| !b.is_ascii_whitespace())
+        .collect();
+    if clean.is_empty() {
+        return Ok(Vec::new());
+    }
+    let val = |b: u8| -> Result<u8, &'static str> {
+        match b {
+            b'A'..=b'Z' => Ok(b - b'A'),
+            b'a'..=b'z' => Ok(b - b'a' + 26),
+            b'0'..=b'9' => Ok(b - b'0' + 52),
+            b'+' => Ok(62),
+            b'/' => Ok(63),
+            b'=' => Ok(0),
+            _ => Err("invalid base64 character"),
+        }
+    };
+    let mut out = Vec::with_capacity((clean.len() * 3) / 4);
+    for chunk in clean.chunks(4) {
+        if chunk.len() < 4 {
+            return Err("truncated base64 input");
+        }
+        let a = val(chunk[0])?;
+        let b = val(chunk[1])?;
+        let c = val(chunk[2])?;
+        let d = val(chunk[3])?;
+        out.push((a << 2) | (b >> 4));
+        if chunk[2] != b'=' {
+            out.push((b << 4) | (c >> 2));
+        }
+        if chunk[3] != b'=' {
+            out.push((c << 6) | d);
+        }
+    }
+    Ok(out)
 }
 
 fn collect_folder_sample(

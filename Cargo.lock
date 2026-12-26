@@ -1738,7 +1738,7 @@ dependencies = [
 
 [[package]]
 name = "mink-agent"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -1755,7 +1755,7 @@ dependencies = [
 
 [[package]]
 name = "mink-app"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -1778,7 +1778,7 @@ dependencies = [
 
 [[package]]
 name = "mink-index"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "half",
@@ -1789,7 +1789,7 @@ dependencies = [
 
 [[package]]
 name = "mink-llm"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "futures",
@@ -1807,7 +1807,7 @@ dependencies = [
 
 [[package]]
 name = "mink-tools"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "ignore",
@@ -1826,7 +1826,7 @@ dependencies = [
 
 [[package]]
 name = "mink-vault"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "chrono",

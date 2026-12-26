@@ -114,11 +114,16 @@ impl LlmProvider for OpenAiProvider {
             let (tx, rx) = mpsc::channel(128);
             let url = format!("{}/chat/completions", self.base_url);
 
-            let msgs: Vec<Value> = req
+            let mut msgs: Vec<Value> = req
                 .messages
                 .iter()
                 .map(|m| to_openai_message(m))
                 .collect();
+
+            let is_openrouter = self.provider_label == "OpenRouter";
+            if is_openrouter && should_apply_cache_control(&self.model) {
+                apply_cache_control_breakpoints(&mut msgs);
+            }
 
             let mut body = json!({
                 "model": self.model,
@@ -128,8 +133,14 @@ impl LlmProvider for OpenAiProvider {
                 "temperature": req.temperature,
                 "max_tokens": req.max_tokens,
             });
-            if self.provider_label == "OpenRouter" {
+            if is_openrouter {
                 body["usage"] = json!({ "include": true });
+                if let Some(ref sid) = req.session_id
+                    && !sid.trim().is_empty()
+                {
+                    let clamped: String = sid.trim().chars().take(256).collect();
+                    body["session_id"] = Value::String(clamped);
+                }
             }
 
             if !req.tools.is_empty() {
@@ -172,9 +183,12 @@ impl LlmProvider for OpenAiProvider {
                 let mut pending_tools: BTreeMap<usize, (String, String, String)> = BTreeMap::new();
                 let mut completion_chunks = 0usize;
                 let mut prompt_tokens = 0usize;
+                let mut cached_prompt_tokens: Option<usize> = None;
                 let mut real_completion_tokens: Option<usize> = None;
+                let mut reasoning_tokens: Option<usize> = None;
                 let mut cost_usd: Option<f64> = None;
                 let mut in_reasoning = false;
+                let mut emitted_content_tail_nl = true;
 
                 loop {
                     if req.cancel.load(Ordering::Relaxed) {
@@ -225,9 +239,9 @@ impl LlmProvider for OpenAiProvider {
                         };
                         if data == "[DONE]" {
                             if in_reasoning {
-                    let _ = tx.send(StreamEvent::TextDelta("</think>".into())).await;
-                }
-                for (_, (id, name, args)) in std::mem::take(&mut pending_tools) {
+                                let _ = tx.send(StreamEvent::TextDelta("</think>".into())).await;
+                            }
+                            for (_, (id, name, args)) in std::mem::take(&mut pending_tools) {
                                 let _ = tx
                                     .send(StreamEvent::ToolCall(ToolCall {
                                         id,
@@ -244,11 +258,10 @@ impl LlmProvider for OpenAiProvider {
                                     completion_tokens: final_completion,
                                     tok_per_sec: final_completion as f32 / elapsed,
                                     cost_usd,
+                                    cached_prompt_tokens,
+                                    reasoning_tokens,
                                 })
                                 .await;
-                            if in_reasoning {
-                                let _ = tx.send(StreamEvent::TextDelta("</think>".into())).await;
-                            }
                             let _ = tx.send(StreamEvent::Done).await;
                             return;
                         }
@@ -275,6 +288,17 @@ impl LlmProvider for OpenAiProvider {
                                 }
                                 if let Some(ct) = usage["completion_tokens"].as_u64() {
                                     real_completion_tokens = Some(ct as usize);
+                                }
+                                if let Some(cached) = usage["prompt_tokens_details"]["cached_tokens"]
+                                    .as_u64()
+                                {
+                                    cached_prompt_tokens = Some(cached as usize);
+                                }
+                                if let Some(rt) = usage["completion_tokens_details"]
+                                    ["reasoning_tokens"]
+                                    .as_u64()
+                                {
+                                    reasoning_tokens = Some(rt as usize);
                                 }
                                 if let Some(c) = usage["cost"].as_f64()
                                     && c.is_finite()
@@ -304,7 +328,12 @@ impl LlmProvider for OpenAiProvider {
                             {
                                 if !in_reasoning {
                                     in_reasoning = true;
-                                    let _ = tx.send(StreamEvent::TextDelta("<think>".into())).await;
+                                    let open = if emitted_content_tail_nl {
+                                        "<think>"
+                                    } else {
+                                        "\n<think>"
+                                    };
+                                    let _ = tx.send(StreamEvent::TextDelta(open.into())).await;
                                 }
                                 completion_chunks += 1;
                                 let _ = tx.send(StreamEvent::TextDelta(rt)).await;
@@ -316,6 +345,7 @@ impl LlmProvider for OpenAiProvider {
                                     in_reasoning = false;
                                     let _ = tx.send(StreamEvent::TextDelta("</think>".into())).await;
                                 }
+                                emitted_content_tail_nl = txt.ends_with('\n');
                                 completion_chunks += 1;
                                 let _ = tx.send(StreamEvent::TextDelta(txt.to_string())).await;
                             }
@@ -364,6 +394,8 @@ impl LlmProvider for OpenAiProvider {
                             completion_tokens: final_completion,
                             tok_per_sec: final_completion as f32 / elapsed,
                             cost_usd,
+                            cached_prompt_tokens,
+                            reasoning_tokens,
                         })
                         .await;
                 }
@@ -471,4 +503,94 @@ fn to_openai_message(m: &ChatMessage) -> Value {
         );
     }
     obj
+}
+
+fn should_apply_cache_control(model: &str) -> bool {
+    let m = model.trim().to_ascii_lowercase();
+    m.starts_with("anthropic/") || m.starts_with("google/")
+}
+
+fn mark_message_cache_control(msg: &mut Value) -> bool {
+    let Some(text) = msg.get("content").and_then(Value::as_str) else {
+        return false;
+    };
+    if text.is_empty() {
+        return false;
+    }
+    let text_owned = text.to_string();
+    msg["content"] = json!([
+        {
+            "type": "text",
+            "text": text_owned,
+            "cache_control": { "type": "ephemeral" }
+        }
+    ]);
+    true
+}
+
+/// Inserts OpenRouter/Anthropic/Gemini-compatible `cache_control` breakpoints
+/// on the leading `system` message and on the last non-empty `user`/`assistant`
+/// message so multi-turn chats and tool loops cache the growing prefix.
+/// (At most 2 breakpoints — well within Anthropic's 4-breakpoint limit; Gemini
+/// uses the last breakpoint automatically.)
+fn apply_cache_control_breakpoints(msgs: &mut [Value]) {
+    if msgs.is_empty() {
+        return;
+    }
+    if msgs[0].get("role").and_then(Value::as_str) == Some("system") {
+        mark_message_cache_control(&mut msgs[0]);
+    }
+    for i in (1..msgs.len()).rev() {
+        let role = msgs[i].get("role").and_then(Value::as_str);
+        if matches!(role, Some("user") | Some("assistant")) && mark_message_cache_control(&mut msgs[i]) {
+            break;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cache_control_targets_system_and_last_user_or_assistant() {
+        assert!(should_apply_cache_control("google/gemini-helium"));
+        assert!(should_apply_cache_control("anthropic/claude-sonnet-4"));
+        assert!(!should_apply_cache_control("openai/gpt-5"));
+        assert!(!should_apply_cache_control("deepseek/deepseek-chat"));
+
+        let mut msgs = vec![
+            to_openai_message(&ChatMessage {
+                role: Role::System,
+                content: "sys prompt".into(),
+                tool_call_id: None,
+                tool_calls: vec![],
+            }),
+            to_openai_message(&ChatMessage {
+                role: Role::User,
+                content: "turn 1".into(),
+                tool_call_id: None,
+                tool_calls: vec![],
+            }),
+            to_openai_message(&ChatMessage {
+                role: Role::Assistant,
+                content: "calling tool".into(),
+                tool_call_id: None,
+                tool_calls: vec![],
+            }),
+            to_openai_message(&ChatMessage {
+                role: Role::Tool,
+                content: "tool output".into(),
+                tool_call_id: Some("c1".into()),
+                tool_calls: vec![],
+            }),
+        ];
+
+        apply_cache_control_breakpoints(&mut msgs);
+
+        assert_eq!(msgs[0]["content"][0]["cache_control"]["type"], "ephemeral");
+        assert!(msgs[1]["content"].is_string());
+        assert_eq!(msgs[2]["content"][0]["cache_control"]["type"], "ephemeral");
+        assert!(msgs[3]["content"].is_string());
+    }
 }

@@ -92,6 +92,7 @@ impl LlmProvider for AnthropicProvider {
                 let mut raw_buf: Vec<u8> = Vec::new();
                 let mut completion_chunks = 0usize;
                 let mut prompt_tokens = 0usize;
+                let mut cached_prompt_tokens: Option<usize> = None;
                 let mut real_completion_tokens: Option<usize> = None;
                 let mut tool_blocks: HashMap<usize, (String, String, String)> = HashMap::new();
                 let mut thinking_blocks: HashMap<usize, bool> = HashMap::new();
@@ -152,6 +153,9 @@ impl LlmProvider for AnthropicProvider {
                                     let cache_read =
                                         usage["cache_read_input_tokens"].as_u64().unwrap_or(0);
                                     prompt_tokens = (inp + cache_create + cache_read) as usize;
+                                    if usage.get("cache_read_input_tokens").is_some() {
+                                        cached_prompt_tokens = Some(cache_read as usize);
+                                    }
                                 }
                             }
                             "message_delta" => {
@@ -243,6 +247,8 @@ impl LlmProvider for AnthropicProvider {
                                         completion_tokens: final_completion,
                                         tok_per_sec: final_completion as f32 / elapsed,
                                         cost_usd: None,
+                                        cached_prompt_tokens,
+                                        reasoning_tokens: None,
                                     })
                                     .await;
                                 let _ = tx.send(StreamEvent::Done).await;

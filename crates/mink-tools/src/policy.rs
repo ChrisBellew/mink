@@ -18,7 +18,6 @@ pub struct PolicyContext {
     pub trust_level: mink_vault::TrustLevel,
     pub skills_dir: PathBuf,
     pub workspace_root: Option<PathBuf>,
-    pub folder_read_only: bool,
 }
 
 pub fn evaluate_trust_policy(
@@ -28,11 +27,7 @@ pub fn evaluate_trust_policy(
 ) -> PolicyDecision {
     use mink_vault::TrustLevel;
 
-    let effective_level = if ctx.folder_read_only {
-        TrustLevel::ReadOnly
-    } else {
-        ctx.trust_level
-    };
+    let effective_level = ctx.trust_level;
 
     if matches!(
         tool_name,
@@ -76,6 +71,7 @@ pub fn evaluate_trust_policy(
             | "web_search"
             | "web_fetch"
             | "generate_image"
+            | "render_html"
             | "update_todos"
             | "skill_create" => PolicyDecision::Allow,
             "write_file" | "edit_file" => {
@@ -101,15 +97,7 @@ pub fn evaluate_trust_policy(
             }
             _ => PolicyDecision::Ask(format!("Run tool {tool_name}")),
         },
-        TrustLevel::FullAccess => {
-            if tool_name == "run_shell" {
-                let cmd = args["command"].as_str().unwrap_or("");
-                if is_destructive_shell(cmd) {
-                    return PolicyDecision::Ask(format!("Destructive shell command: {cmd}"));
-                }
-            }
-            PolicyDecision::Allow
-        }
+        TrustLevel::FullAccess => PolicyDecision::Allow,
     }
 }
 

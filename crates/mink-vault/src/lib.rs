@@ -7,11 +7,11 @@ pub mod watcher;
 use anyhow::{Context, Result};
 use std::path::{Path, PathBuf};
 
-pub use config::{CloudConfig, Config, FolderAccess, MountedFolder, OpenAiConfig, ProviderKind, TrustLevel};
+pub use config::{CloudConfig, Config, MountedFolder, OpenAiConfig, ProviderKind, TrustLevel};
 pub use skill::Skill;
 pub use thread::{
-    MediaItem, Message, MessageRole, Thread, ThreadMeta, TodoItem, TodoStatus, ToolCallRecord,
-    TurnStep,
+    CostBreakdown, CostRowBreakdown, MediaItem, Message, MessageRole, Thread, ThreadMeta,
+    TodoItem, TodoStatus, ToolCallRecord, TurnStep,
 };
 pub use watcher::{VaultEvent, VaultWatcher};
 
@@ -204,6 +204,9 @@ mod tests {
             cost_estimated: None,
             prompt_tokens: None,
             completion_tokens: None,
+            cached_prompt_tokens: None,
+            reasoning_tokens: None,
+            cost_breakdown: None,
         });
         let tc = ToolCallRecord {
             id: "tc_1".into(),
@@ -245,6 +248,9 @@ mod tests {
             cost_estimated: None,
             prompt_tokens: None,
             completion_tokens: None,
+            cached_prompt_tokens: None,
+            reasoning_tokens: None,
+            cost_breakdown: None,
         });
         vault.save_thread(&mut t).unwrap();
         assert_eq!(t.path.extension().and_then(|e| e.to_str()), Some("jsonl"));
@@ -300,6 +306,9 @@ mod tests {
             cost_estimated: None,
             prompt_tokens: None,
             completion_tokens: None,
+            cached_prompt_tokens: None,
+            reasoning_tokens: None,
+            cost_breakdown: None,
         });
         let tc = ToolCallRecord {
             id: "tc_fence".into(),
@@ -322,6 +331,9 @@ mod tests {
             cost_estimated: None,
             prompt_tokens: None,
             completion_tokens: None,
+            cached_prompt_tokens: None,
+            reasoning_tokens: None,
+            cost_breakdown: None,
         });
         vault.save_thread(&mut t).unwrap();
 
@@ -351,6 +363,9 @@ mod tests {
             cost_estimated: None,
             prompt_tokens: None,
             completion_tokens: None,
+            cached_prompt_tokens: None,
+            reasoning_tokens: None,
+            cost_breakdown: None,
         });
         let md_bytes = legacy.to_markdown().unwrap();
         std::fs::write(&legacy.path, md_bytes).unwrap();

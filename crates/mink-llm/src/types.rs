@@ -63,6 +63,8 @@ pub enum StreamEvent {
         completion_tokens: usize,
         tok_per_sec: f32,
         cost_usd: Option<f64>,
+        cached_prompt_tokens: Option<usize>,
+        reasoning_tokens: Option<usize>,
     },
     Done,
     Error(String),
@@ -75,6 +77,7 @@ pub struct CompletionRequest {
     pub max_tokens: usize,
     pub temperature: f32,
     pub cancel: Arc<AtomicBool>,
+    pub session_id: Option<String>,
 }
 
 pub trait LlmProvider: Send + Sync {

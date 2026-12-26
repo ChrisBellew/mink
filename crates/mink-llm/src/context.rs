@@ -1,3 +1,4 @@
+use crate::tags::{might_contain_think_tag, strip_think_tags};
 use crate::types::{ChatMessage, Role};
 
 pub fn estimate_tokens(text: &str) -> usize {
@@ -60,9 +61,12 @@ pub fn compact_messages_detailed(
             break;
         }
         let mut modified = false;
-        if out[idx].role == Role::Assistant && out[idx].content.contains("<think>") {
-            out[idx].content = strip_think_tags(&out[idx].content);
-            modified = true;
+        if out[idx].role == Role::Assistant && might_contain_think_tag(&out[idx].content) {
+            let stripped = strip_think_tags(&out[idx].content).trim().to_string();
+            if stripped != out[idx].content.trim() {
+                out[idx].content = stripped;
+                modified = true;
+            }
         }
         if out[idx].role == Role::Tool && out[idx].content.len() > 400 {
             let preview: String = out[idx].content.chars().take(240).collect();
@@ -99,9 +103,12 @@ pub fn compact_messages_detailed(
                     break;
                 }
                 let mut modified = false;
-                if out[idx].role == Role::Assistant && out[idx].content.contains("<think>") {
-                    out[idx].content = strip_think_tags(&out[idx].content);
-                    modified = true;
+                if out[idx].role == Role::Assistant && might_contain_think_tag(&out[idx].content) {
+                    let stripped = strip_think_tags(&out[idx].content).trim().to_string();
+                    if stripped != out[idx].content.trim() {
+                        out[idx].content = stripped;
+                        modified = true;
+                    }
                 }
                 if out[idx].role == Role::Tool && out[idx].content.len() > 400 {
                     let preview: String = out[idx].content.chars().take(240).collect();
@@ -138,21 +145,4 @@ pub fn compact_messages_detailed(
             compacted: any_modified || dropped,
         },
     )
-}
-
-fn strip_think_tags(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(start) = rest.find("<think>") {
-        out.push_str(&rest[..start]);
-        let after = &rest[start + 7..];
-        if let Some(end) = after.find("</think>") {
-            rest = &after[end + 8..];
-        } else {
-            rest = "";
-            break;
-        }
-    }
-    out.push_str(rest);
-    out.trim().to_string()
 }

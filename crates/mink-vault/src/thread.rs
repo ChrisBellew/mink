@@ -25,6 +25,10 @@ pub struct ThreadMeta {
     pub context_max: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub compaction_count: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compact_summary: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compact_upto: Option<usize>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -95,6 +99,48 @@ pub struct MediaItem {
     pub model: Option<String>,
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct CostRowBreakdown {
+    #[serde(default)]
+    pub cached_tokens: usize,
+    #[serde(default)]
+    pub fresh_tokens: usize,
+    #[serde(default)]
+    pub cached_cost_usd: f64,
+    #[serde(default)]
+    pub fresh_cost_usd: f64,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct CostBreakdown {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input_rate_per_m: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cached_rate_per_m: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_rate_per_m: Option<f64>,
+    #[serde(default)]
+    pub cache_reported: bool,
+    #[serde(default)]
+    pub system: CostRowBreakdown,
+    #[serde(default)]
+    pub agents_md: CostRowBreakdown,
+    #[serde(default)]
+    pub skills: CostRowBreakdown,
+    #[serde(default)]
+    pub tools: CostRowBreakdown,
+    #[serde(default)]
+    pub summary: CostRowBreakdown,
+    #[serde(default)]
+    pub messages: CostRowBreakdown,
+    #[serde(default)]
+    pub tool_output: CostRowBreakdown,
+    #[serde(default)]
+    pub output: CostRowBreakdown,
+    #[serde(default)]
+    pub thinking: CostRowBreakdown,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Message {
     pub role: MessageRole,
@@ -121,6 +167,12 @@ pub struct Message {
     pub prompt_tokens: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub completion_tokens: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cached_prompt_tokens: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning_tokens: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cost_breakdown: Option<CostBreakdown>,
 }
 
 #[derive(Debug, Clone)]
@@ -152,6 +204,8 @@ impl Thread {
                 context_used: None,
                 context_max: None,
                 compaction_count: None,
+                compact_summary: None,
+                compact_upto: None,
             },
             messages: Vec::new(),
             path: threads_dir.join(filename),
@@ -314,6 +368,8 @@ impl Thread {
                     context_used: None,
                     context_max: None,
                     compaction_count: None,
+                    compact_summary: None,
+                    compact_upto: None,
                 },
                 normalized.as_str(),
             )
@@ -517,6 +573,9 @@ fn build_message(role: MessageRole, raw_section: &str) -> Message {
         cost_estimated: None,
         prompt_tokens: None,
         completion_tokens: None,
+        cached_prompt_tokens: None,
+        reasoning_tokens: None,
+        cost_breakdown: None,
     }
 }
 

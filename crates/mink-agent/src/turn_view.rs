@@ -52,7 +52,7 @@ pub struct TurnPresenter {
 }
 
 pub fn extract_media_from_tool_record(record: &ToolCallRecord) -> Vec<MediaItem> {
-    if record.name != "generate_image" || record.is_error {
+    if !matches!(record.name.as_str(), "generate_image" | "render_html") || record.is_error {
         return Vec::new();
     }
     let Some(ref out) = record.output else {
@@ -363,35 +363,11 @@ impl TurnPresenter {
     }
 
     fn reparse_round(&mut self) {
-        let mut closed_thoughts: Vec<String> = Vec::new();
-        let mut open_thought = String::new();
-        let mut response = String::new();
-        let mut rest = self.round_raw.as_str();
-        let mut in_think = false;
-
-        while !rest.is_empty() {
-            if in_think {
-                if let Some(end_idx) = rest.find("</think>") {
-                    open_thought.push_str(&rest[..end_idx]);
-                    closed_thoughts.push(open_thought.trim().to_string());
-                    open_thought.clear();
-                    rest = &rest[end_idx + "</think>".len()..];
-                    in_think = false;
-                } else {
-                    let trim_len = trailing_tag_prefix_len(rest, "</think>");
-                    open_thought.push_str(&rest[..rest.len() - trim_len]);
-                    rest = "";
-                }
-            } else if let Some(start_idx) = rest.find("<think>") {
-                response.push_str(&rest[..start_idx]);
-                rest = &rest[start_idx + "<think>".len()..];
-                in_think = true;
-            } else {
-                let trim_len = trailing_tag_prefix_len(rest, "<think>");
-                response.push_str(&rest[..rest.len() - trim_len]);
-                rest = "";
-            }
-        }
+        let parsed = mink_llm::parse_think_tags(&self.round_raw, true);
+        let closed_thoughts = parsed.closed_thoughts;
+        let in_think = parsed.open_thought.is_some();
+        let open_thought = parsed.open_thought.unwrap_or_default();
+        let response = parsed.response;
 
         while self.committed_thoughts_in_round < closed_thoughts.len() {
             let text_val = closed_thoughts[self.committed_thoughts_in_round].clone();
@@ -456,16 +432,6 @@ impl TurnPresenter {
             }
         }
     }
-}
-
-fn trailing_tag_prefix_len(s: &str, tag: &str) -> usize {
-    let max_len = tag.len().saturating_sub(1).min(s.len());
-    for len in (1..=max_len).rev() {
-        if s.ends_with(&tag[..len]) {
-            return len;
-        }
-    }
-    0
 }
 
 #[cfg(test)]
@@ -536,5 +502,45 @@ mod tests {
         assert_eq!(p.view().todos[0].status, TodoStatus::Done);
         assert_eq!(p.view().todos[1].status, TodoStatus::Failed);
         assert!(p.view().focus.is_none());
+    }
+
+    #[test]
+    fn streaming_inline_code_think_tag_stays_in_response() {
+        let mut p = TurnPresenter::new("t1");
+        let chunks = [
+            "Done — updated parser.\n- Added `sanitize()` (strips `",
+            "<think>",
+            "` blocks and quotes).\n- All tests pass.",
+        ];
+        for c in chunks {
+            p.apply_event(&AgentEvent::Token {
+                thread_id: "t1".into(),
+                delta: c.into(),
+            });
+            assert_eq!(p.view().phase, TurnPhase::Responding);
+            assert!(p.view().steps.is_empty());
+        }
+        assert_eq!(
+            p.view().response_text,
+            "Done — updated parser.\n- Added `sanitize()` (strips `<think>` blocks and quotes).\n- All tests pass."
+        );
+    }
+
+    #[test]
+    fn streaming_real_thought_and_thought_variant_work() {
+        let mut p = TurnPresenter::new("t1");
+        for c in ["<thought>plan", "ning</thought>", "Final answer."] {
+            p.apply_event(&AgentEvent::Token {
+                thread_id: "t1".into(),
+                delta: c.into(),
+            });
+        }
+        assert_eq!(p.view().steps.len(), 1);
+        assert!(matches!(
+            &p.view().steps[0],
+            TurnStep::Thought { text, duration_ms: Some(_) } if text == "planning"
+        ));
+        assert_eq!(p.view().response_text, "Final answer.");
+        assert_eq!(p.view().phase, TurnPhase::Responding);
     }
 }

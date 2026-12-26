@@ -12,21 +12,11 @@ pub enum TrustLevel {
     FullAccess,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
-#[serde(rename_all = "snake_case")]
-pub enum FolderAccess {
-    #[default]
-    ReadOnly,
-    ReadWrite,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MountedFolder {
     pub id: String,
     pub name: String,
     pub path: String,
-    #[serde(default)]
-    pub access: FolderAccess,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]

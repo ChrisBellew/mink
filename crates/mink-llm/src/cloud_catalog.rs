@@ -15,6 +15,8 @@ pub struct CloudModelChoice {
     pub price_in_per_m: f64,
     #[serde(default)]
     pub price_out_per_m: f64,
+    #[serde(default)]
+    pub price_cache_read_per_m: f64,
     pub tag: String,
     pub recommended: bool,
 }
@@ -37,6 +39,8 @@ struct OrPricing {
     prompt: Option<String>,
     #[serde(default)]
     completion: Option<String>,
+    #[serde(default)]
+    input_cache_read: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -100,25 +104,34 @@ pub async fn discover_cloud_catalog() -> (Vec<CloudModelChoice>, bool) {
     let mut out = Vec::new();
 
     if let (Some(aa_html), Some(or_resp)) = (aa_html_opt, or_resp_opt) {
-        let mut or_by_slug: HashMap<String, (String, f64, f64, f64)> = HashMap::new();
+        let mut or_by_slug: HashMap<String, (String, f64, f64, f64, f64)> = HashMap::new();
         for m in or_resp.data {
             if m.id.contains(":batch") || m.id.contains(":free") || m.id.contains(":extended") {
                 continue;
             }
             let suffix = m.id.split('/').nth(1).unwrap_or(&m.id);
             let norm = normalize_slug(suffix);
-            let (pin, pout) = m
+            let (pin, pout, pcache) = m
                 .pricing
                 .as_ref()
                 .map(|p| {
                     let pi = p.prompt.as_deref().and_then(|s| s.parse::<f64>().ok()).unwrap_or(0.0) * 1e6;
                     let po = p.completion.as_deref().and_then(|s| s.parse::<f64>().ok()).unwrap_or(0.0) * 1e6;
-                    (pi, po)
+                    let pc = p
+                        .input_cache_read
+                        .as_deref()
+                        .and_then(|s| s.parse::<f64>().ok())
+                        .filter(|v| v.is_finite() && *v >= 0.0)
+                        .unwrap_or(0.0)
+                        * 1e6;
+                    (pi, po, pc)
                 })
-                .unwrap_or((0.0, 0.0));
+                .unwrap_or((0.0, 0.0, 0.0));
             let blended = (3.0 * pin + pout) / 4.0;
             if blended > 0.0 {
-                or_by_slug.entry(norm).or_insert((m.id, blended, pin, pout));
+                or_by_slug
+                    .entry(norm)
+                    .or_insert((m.id, blended, pin, pout, pcache));
             }
         }
 
@@ -128,7 +141,7 @@ pub async fn discover_cloud_catalog() -> (Vec<CloudModelChoice>, bool) {
         }
         for aa in aa_models {
             let norm_slug = normalize_slug(&aa.slug);
-            let Some((or_id, or_price, or_in, or_out)) = or_by_slug.get(&norm_slug) else {
+            let Some((or_id, or_price, or_in, or_out, or_cache)) = or_by_slug.get(&norm_slug) else {
                 continue;
             };
             let price = if aa.price_per_m > 0.0 {
@@ -151,6 +164,7 @@ pub async fn discover_cloud_catalog() -> (Vec<CloudModelChoice>, bool) {
                 price_per_m: price,
                 price_in_per_m: price_in,
                 price_out_per_m: price_out,
+                price_cache_read_per_m: *or_cache,
                 tag: String::new(),
                 recommended: false,
             });
@@ -167,6 +181,7 @@ pub async fn discover_cloud_catalog() -> (Vec<CloudModelChoice>, bool) {
                     price_per_m: price,
                     price_in_per_m: price_in,
                     price_out_per_m: price_out,
+                    price_cache_read_per_m: *or_cache,
                     tag: String::new(),
                     recommended: false,
                 }),
@@ -182,6 +197,7 @@ pub async fn discover_cloud_catalog() -> (Vec<CloudModelChoice>, bool) {
                         price_per_m: price,
                         price_in_per_m: price_in,
                         price_out_per_m: price_out,
+                        price_cache_read_per_m: *or_cache,
                         tag: String::new(),
                         recommended: false,
                     });
@@ -196,6 +212,7 @@ pub async fn discover_cloud_catalog() -> (Vec<CloudModelChoice>, bool) {
                     price_per_m: price,
                     price_in_per_m: price_in,
                     price_out_per_m: price_out,
+                    price_cache_read_per_m: *or_cache,
                     tag: String::new(),
                     recommended: false,
                 }),
@@ -599,6 +616,7 @@ fn curated_cloud_fallbacks() -> Vec<CloudModelChoice> {
             price_per_m: price,
             price_in_per_m: 0.0,
             price_out_per_m: 0.0,
+            price_cache_read_per_m: 0.0,
             tag: String::new(),
             recommended: false,
         }

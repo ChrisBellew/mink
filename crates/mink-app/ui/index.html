@@ -375,8 +375,8 @@
   .rail-dot-hit:hover .rail-dot { background: var(--text-muted); transform: scale(1.25); }
   .rail-dot-hit.active .rail-dot { background: var(--text); transform: scale(1.35); }
 
-  .scroll-area { flex: 1; overflow-y: auto; padding: 20px 28px 28px 8px; }
-  #chat-scroll { padding: 0 28px 0 8px; }
+  .scroll-area { flex: 1; overflow-y: auto; padding: 20px 28px 28px 8px; background: var(--bg); }
+  #chat-scroll { padding: 0 28px 0 8px; background: var(--bg); }
   #chat-scroll > .col { padding: 40px 0 56px; }
   #streaming-msg { min-height: 200px; }
   .col { max-width: 720px; margin: 0 auto; width: 100%; display: flex; flex-direction: column; gap: 14px; }
@@ -463,24 +463,110 @@
   .msg-body table { border-collapse: collapse; margin: 10px 0; font-size: 13.5px; width: 100%; }
   .msg-body th, .msg-body td { border: 1px solid var(--border); padding: 6px 10px; text-align: left; }
   .msg-body th { background: var(--surface); font-weight: 600; }
-  .code-lang { display: block; font-size: 11.5px; color: var(--text-dim); margin-bottom: 6px; user-select: none; }
+  .code-block {
+    position: relative; background: var(--surface); border: 1px solid var(--border-subtle);
+    border-radius: 8px; margin: 8px 0; overflow: hidden;
+  }
+  .code-lang {
+    display: block; font-size: 11.5px; color: var(--text-dim);
+    padding: 10px 64px 0 12px; margin-bottom: -4px; user-select: none;
+  }
   .msg-body code {
     font-family: var(--mono); font-size: 13.5px;
     background: var(--surface-2); color: var(--code-text);
     padding: 1.5px 5px; border-radius: 4px;
   }
   .msg-body pre {
-    background: var(--surface); border: 1px solid var(--border-subtle);
-    border-radius: 8px; padding: 10px 12px; overflow-x: auto;
-    font-family: var(--mono); font-size: 13.5px; margin: 8px 0; position: relative;
+    padding: 10px 12px; overflow-x: auto;
+    font-family: var(--mono); font-size: 13.5px; margin: 0;
   }
   .msg-body pre code { background: none; color: var(--text); padding: 0; }
   .copy-btn {
-    position: absolute; top: 6px; right: 6px;
+    position: absolute; top: 6px; right: 6px; z-index: 1;
     background: var(--surface-hover); border: 1px solid var(--border); color: var(--text-muted);
     font-size: 12px; padding: 2px 7px; border-radius: 4px; cursor: pointer;
   }
   .copy-btn:hover { color: var(--text); }
+  .copy-btn.copied, .msg-act-btn.copied { color: var(--green); border-color: rgba(63, 185, 80, 0.45); }
+
+  /* Clickable path:line chips */
+  .path-chip {
+    display: inline; font-family: var(--mono); font-size: 12.5px;
+    background: rgba(88, 166, 255, 0.09); color: #8ec3ff;
+    border: 1px solid rgba(88, 166, 255, 0.22);
+    padding: 0.5px 5px; border-radius: 5px; cursor: pointer;
+    transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+  }
+  .path-chip:hover {
+    background: rgba(88, 166, 255, 0.18); border-color: rgba(88, 166, 255, 0.42); color: #cbe3ff;
+  }
+  .path-chip .path-line { opacity: 0.72; }
+
+  /* Rich tool trace cards */
+  .tool-card {
+    background: #10151d; border: 1px solid var(--border-subtle);
+    border-radius: 8px; margin: 5px 0; overflow: hidden;
+  }
+  .tool-card-head {
+    display: flex; align-items: center; gap: 7px; padding: 6px 10px;
+    font-size: 12px; color: var(--text-muted); background: #141a23;
+    border-bottom: 1px solid var(--border-subtle);
+    cursor: pointer; user-select: none; list-style: none;
+  }
+  .tool-card:not([open]) .tool-card-head { border-bottom-color: transparent; }
+  .tool-card-head:hover { color: var(--text); background: #18202c; }
+  .tool-card-cmd {
+    font-family: var(--mono); font-size: 12px; color: #c9d1d9;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0;
+  }
+  .tool-card-meta {
+    display: inline-flex; align-items: center; gap: 5px; flex-shrink: 0;
+    font-family: var(--mono); font-size: 11px; color: var(--text-dim);
+  }
+  .diff-stat-add { color: #56d364; }
+  .diff-stat-del { color: #f87171; }
+  .exit-badge {
+    font-family: var(--mono); font-size: 10.5px; padding: 1px 6px; border-radius: 99px;
+    border: 1px solid transparent; flex-shrink: 0;
+  }
+  .exit-badge.ok { color: #56d364; background: rgba(63, 185, 80, 0.12); border-color: rgba(63, 185, 80, 0.25); }
+  .exit-badge.err { color: #f87171; background: rgba(248, 81, 73, 0.12); border-color: rgba(248, 81, 73, 0.28); }
+  .exit-badge.run { color: var(--yellow); background: rgba(210, 153, 34, 0.12); border-color: rgba(210, 153, 34, 0.28); }
+  .diff-view {
+    margin: 0; padding: 6px 0; font-family: var(--mono); font-size: 12px;
+    line-height: 1.5; max-height: 260px; overflow: auto; background: #0c1017;
+  }
+  .diff-ln {
+    display: flex; padding: 0 10px; white-space: pre;
+    min-width: max-content;
+  }
+  .diff-ln .diff-sig { width: 14px; flex-shrink: 0; user-select: none; opacity: 0.7; }
+  .diff-ln.ctx { color: #8b949e; }
+  .diff-ln.del { background: rgba(248, 81, 73, 0.13); color: #ffa198; }
+  .diff-ln.add { background: rgba(63, 185, 80, 0.13); color: #7ee787; }
+  .diff-ln.sep { color: var(--text-dim); opacity: 0.65; font-style: italic; padding-top: 2px; padding-bottom: 2px; }
+  .shell-out {
+    margin: 0; padding: 8px 10px; font-family: var(--mono); font-size: 12px;
+    line-height: 1.5; color: #b8c2cf; background: #0c1017;
+    white-space: pre-wrap; word-break: break-word; max-height: 240px; overflow-y: auto;
+  }
+  .shell-out.empty { color: var(--text-dim); font-style: italic; }
+
+  /* Smooth disclosure height animations */
+  .disc-wrap {
+    display: grid; grid-template-rows: 0fr; opacity: 0; visibility: hidden;
+    transition: grid-template-rows 0.22s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.18s ease, visibility 0s linear 0.22s;
+  }
+  .disc-inner { overflow: hidden; min-height: 0; }
+  .trace-summary.expanded > .disc-wrap,
+  .trace-item.expanded > .disc-wrap,
+  .saved-todos.expanded > .disc-wrap {
+    grid-template-rows: 1fr; opacity: 1; visibility: visible;
+    transition: grid-template-rows 0.22s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.18s ease, visibility 0s linear 0s;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .disc-wrap { transition: none; }
+  }
 
   @keyframes think-grad-sweep {
     0% { background-position: -280px 0; }
@@ -534,11 +620,10 @@
   }
   .trace-summary.expanded .trace-caret { transform: rotate(90deg); }
   .trace-summary-body {
-    display: none; flex-direction: column; gap: 2px;
+    display: flex; flex-direction: column; gap: 2px;
     margin: 4px 0 4px 7px; padding-left: 12px;
     border-left: 1.5px solid var(--border-subtle);
   }
-  .trace-summary.expanded .trace-summary-body { display: flex; }
   .trace-item { display: flex; flex-direction: column; }
   .trace-line {
     display: flex; align-items: center; gap: 8px;
@@ -560,11 +645,10 @@
     overflow: hidden; text-overflow: ellipsis;
   }
   .trace-detail {
-    display: none; margin: 3px 0 6px 2px; padding: 6px 10px;
+    margin: 3px 0 6px 2px; padding: 6px 10px;
     border-left: 2px solid var(--border-subtle);
     font-size: 12.5px; line-height: 1.5; color: var(--text-dim);
   }
-  .trace-item.expanded .trace-detail { display: block; }
 
   .worked-toggle {
     font-size: 13.5px; color: var(--text-dim); margin-bottom: 6px; cursor: pointer;
@@ -587,19 +671,80 @@
   }
   .msg-actions {
     display: flex; align-items: center; gap: 10px; margin-top: 6px;
-    font-size: 13px; color: var(--text-dim);
+    font-size: 13px; color: var(--text-dim); line-height: 1.2;
   }
   .msg-act-btn {
     background: none; border: none; color: var(--text-dim); cursor: pointer;
-    padding: 0; font-size: 13px; font-family: var(--font);
+    padding: 0; font-size: 13px; font-family: var(--font); line-height: 1.2;
   }
   .msg-act-btn:hover { color: var(--text-muted); }
   .msg-cost {
+    background: none; border: none; padding: 0; margin-left: 6px;
+    font-family: var(--mono); font-size: 12.5px; line-height: 1.2;
     font-variant-numeric: tabular-nums;
-    color: var(--text-dim);
-    opacity: 0.85;
-    cursor: default;
+    color: var(--text-dim); opacity: 0.9;
+    text-decoration: underline dotted rgba(230, 237, 243, 0.25);
+    text-underline-offset: 3px;
+    cursor: pointer; transition: color 0.12s ease, text-decoration-color 0.12s ease;
   }
+  .msg-cost:hover, .msg-cost.open {
+    color: var(--text); text-decoration-color: rgba(230, 237, 243, 0.5); opacity: 1;
+  }
+  .cost-stack {
+    margin-top: 10px;
+    margin-left: 2px;
+    padding-left: 14px;
+    border-left: 1px solid rgba(255, 255, 255, 0.12);
+    width: 316px;
+    max-width: 100%;
+  }
+  .cost-stack.closed { display: none; }
+  .cost-group { margin-bottom: 10px; }
+  .cost-group:last-of-type { margin-bottom: 0; }
+  .cost-group-label {
+    font-size: 10.5px; letter-spacing: 0.06em;
+    color: var(--text-dim); opacity: 0.85;
+    margin-bottom: 3px;
+  }
+  .cost-row {
+    display: grid;
+    grid-template-columns: 84px 1fr 58px;
+    align-items: center;
+    gap: 10px;
+    height: 21px;
+  }
+  .cost-name {
+    font-size: 12px; color: var(--text-muted); white-space: nowrap;
+  }
+  .cost-track {
+    position: relative;
+    height: 5px;
+    background: rgba(255, 255, 255, 0.05);
+    border-radius: 1px;
+    overflow: hidden;
+  }
+  .cost-seg-cached, .cost-seg-fresh {
+    position: absolute; top: 0; bottom: 0;
+    transition: width 0.2s ease, right 0.2s ease;
+  }
+  .cost-seg-cached { background: rgba(230, 237, 243, 0.22); }
+  .cost-seg-fresh { background: rgba(230, 237, 243, 0.82); right: 0; }
+  .cost-val {
+    font-family: var(--mono); font-variant-numeric: tabular-nums;
+    font-size: 11.5px; color: #b7c0ca; text-align: right; white-space: nowrap;
+  }
+  .cost-val.zero { color: var(--text-dim); }
+  .cost-key {
+    display: flex; flex-wrap: wrap; gap: 14px;
+    margin-top: 12px; padding-top: 8px;
+    border-top: 1px solid rgba(255, 255, 255, 0.06);
+    font-size: 10.5px; color: var(--text-dim);
+    font-family: var(--mono); font-variant-numeric: tabular-nums;
+  }
+  .cost-key span { display: inline-flex; align-items: center; gap: 6px; }
+  .cost-sw { display: inline-block; width: 10px; height: 5px; border-radius: 1px; }
+  .cost-sw.c { background: rgba(230, 237, 243, 0.22); }
+  .cost-sw.f { background: rgba(230, 237, 243, 0.82); }
 
   .approval-chip, .mem-pill {
     display: flex; align-items: center; justify-content: space-between; gap: 10px;
@@ -620,7 +765,7 @@
   .btn-danger { background: rgba(248, 81, 73, 0.15); border-color: var(--red); color: var(--red); }
 
   /* Floating Rounded Message Editor (Screenshot-matched, no voice icon) */
-  .composer-wrap { padding: 4px 28px 18px 32px; }
+  .composer-wrap { padding: 4px 28px 18px 36px; }
   .queue-bar {
     max-width: 720px; margin: 0 auto 6px; display: flex; flex-direction: column; gap: 4px;
   }
@@ -656,7 +801,7 @@
   }
   .queue-btn:hover { color: var(--text); background: var(--surface-hover); }
   .composer-card {
-    max-width: 740px; margin: 0 auto; position: relative;
+    max-width: 720px; margin: 0 auto; position: relative;
     background: #131820; border: 1px solid #28303b;
     border-radius: 16px; padding: 14px 16px 12px;
     display: flex; flex-direction: column; gap: 10px;
@@ -740,21 +885,20 @@
   .send-circle.stop { background: #232a35; border: 1px solid #363f4d; color: var(--text); }
   .send-circle.stop:hover { border-color: rgba(248, 81, 73, 0.5); color: var(--red); }
   .trust-menu {
-    position: absolute; bottom: calc(100% + 8px); left: 0; width: 270px;
+    position: absolute; bottom: calc(100% + 8px); left: 0; width: 196px;
     background: #161b22; border: 1px solid var(--border); border-radius: 12px;
     padding: 6px; display: flex; flex-direction: column; gap: 2px; z-index: 45;
     box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
   }
   .trust-opt {
-    display: flex; align-items: flex-start; gap: 9px; padding: 8px 10px;
+    display: flex; align-items: center; gap: 9px; padding: 8px 10px;
     border-radius: 8px; border: none; background: transparent; color: var(--text);
     cursor: pointer; text-align: left; font-family: var(--font); width: 100%;
   }
   .trust-opt:hover { background: var(--surface-2); }
   .trust-opt.active { background: #1c222b; }
   .trust-opt.disabled { opacity: 0.45; cursor: not-allowed; }
-  .trust-opt-title { font-size: 13px; font-weight: 500; display: flex; align-items: center; gap: 6px; }
-  .trust-opt-desc { font-size: 11.5px; color: var(--text-muted); margin-top: 1px; }
+  .trust-opt-title { font-size: 13px; font-weight: 500; display: flex; align-items: center; justify-content: space-between; gap: 8px; flex: 1; }
 
   .slash-menu {
     position: absolute; bottom: 100%; left: 0; right: 0; margin-bottom: 8px;
@@ -815,6 +959,10 @@
 .media-tile { position: relative; width: 200px; height: 200px; border-radius: 10px; overflow: hidden; border: 1px solid var(--border); background: var(--bg-elevated); cursor: pointer; transition: transform .15s ease, border-color .15s ease; }
 .media-tile:hover { transform: translateY(-1px); border-color: var(--accent); }
 .media-tile img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.media-tile.html-tile { width: 300px; height: 200px; background: #0d1117; }
+.media-tile-frame { position: absolute; top: 0; left: 0; width: 1200px; height: 800px; border: 0; transform: scale(0.25); transform-origin: top left; pointer-events: none; background: #0d1117; }
+.media-tile-badge { position: absolute; top: 8px; left: 8px; padding: 2px 6px; border-radius: 5px; background: rgba(9, 12, 16, 0.78); border: 1px solid rgba(255,255,255,0.16); color: #e5e7eb; font-size: 10px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; pointer-events: none; }
+.media-tile.html-tile .media-tile-cap { opacity: 1; }
 .media-tile.loading { cursor: default; background: linear-gradient(110deg, var(--bg-elevated) 25%, rgba(255,255,255,0.06) 50%, var(--bg-elevated) 75%); background-size: 200% 100%; animation: media-shimmer 1.4s infinite linear; display: flex; align-items: center; justify-content: center; color: var(--text-muted); font-size: 14px; }
 @keyframes media-shimmer { 0% { background-position: 200% 0; } 100% { background-position: -200% 0; } }
 .media-tile-cap { position: absolute; left: 0; right: 0; bottom: 0; padding: 18px 8px 6px; background: linear-gradient(transparent, rgba(0,0,0,0.72)); color: #fff; font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; opacity: 0; transition: opacity .15s ease; }
@@ -824,12 +972,13 @@
 .lightbox-overlay.hidden { display: none; }
 .lightbox-stage { position: relative; max-width: 90vw; max-height: 76vh; display: flex; align-items: center; justify-content: center; }
 .lightbox-stage img { max-width: 90vw; max-height: 76vh; border-radius: 12px; box-shadow: 0 20px 60px rgba(0,0,0,0.6); object-fit: contain; }
+.lightbox-frame { width: min(1120px, 88vw); height: min(720px, 74vh); max-width: 90vw; max-height: 76vh; border: 1px solid rgba(255,255,255,0.14); border-radius: 12px; box-shadow: 0 20px 60px rgba(0,0,0,0.6); background: #0d1117; }
 .lightbox-nav { position: fixed; top: 50%; transform: translateY(-50%); width: 40px; height: 40px; border-radius: 999px; border: 1px solid rgba(255,255,255,0.16); background: rgba(20,24,31,0.75); color: #fff; font-size: 18px; cursor: pointer; display: flex; align-items: center; justify-content: center; }
 .lightbox-nav:hover { background: rgba(255,255,255,0.16); }
 .lightbox-nav.prev { left: 20px; }
 .lightbox-nav.next { right: 20px; }
 .lightbox-close { position: fixed; top: 18px; right: 22px; width: 36px; height: 36px; border-radius: 999px; border: 1px solid rgba(255,255,255,0.16); background: rgba(20,24,31,0.75); color: #fff; font-size: 18px; cursor: pointer; }
-.lightbox-bar { margin-top: 14px; max-width: 720px; width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 14px; border-radius: 10px; background: rgba(20,24,31,0.86); border: 1px solid rgba(255,255,255,0.12); color: #e5e7eb; font-size: 12px; }
+.lightbox-bar { margin-top: 14px; max-width: min(88vw, 960px); width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 14px; border-radius: 10px; background: rgba(20,24,31,0.86); border: 1px solid rgba(255,255,255,0.12); color: #e5e7eb; font-size: 12px; }
 .lightbox-prompt { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-muted); }
 .lightbox-actions { display: flex; gap: 8px; flex-shrink: 0; }
 .lightbox-btn { padding: 5px 10px; border-radius: 6px; border: 1px solid rgba(255,255,255,0.16); background: rgba(255,255,255,0.08); color: #fff; font-size: 12px; cursor: pointer; }
@@ -840,35 +989,275 @@
 .ref-chip-rm { background: none; border: none; color: var(--text-muted); cursor: pointer; font-size: 14px; padding: 0 2px; }
 .ref-chip-rm:hover { color: var(--text); }
 
-/* Docked Progress / Todo Card */
-.todo-dock { margin-bottom: 8px; background: #141923; border: 1px solid #242c3c; border-radius: 12px; overflow: hidden; }
-.todo-bar-track { height: 2px; background: rgba(255,255,255,0.06); width: 100%; }
-.todo-bar-fill { height: 100%; background: #5b8cff; transition: width .25s ease; }
-.todo-head { display: flex; align-items: center; justify-content: space-between; padding: 9px 12px; cursor: pointer; user-select: none; }
-.todo-head:hover { background: rgba(255,255,255,0.02); }
-.todo-head-left { display: flex; align-items: center; gap: 8px; font-size: 12.5px; font-weight: 600; color: var(--text); }
-.todo-head-right { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-muted); }
-.todo-list { display: flex; flex-direction: column; gap: 3px; padding: 0 8px 9px; }
-.todo-row { display: flex; align-items: flex-start; gap: 8px; padding: 5px 10px; border-radius: 7px; font-size: 12.5px; line-height: 1.35; border: 1px solid transparent; }
-.todo-row.done { color: var(--text-muted); opacity: 0.78; }
-.todo-row.pending { color: var(--text-muted); }
-.todo-row.skipped { color: var(--text-muted); text-decoration: line-through; opacity: 0.65; }
-.todo-row.failed { color: #f87171; }
-.todo-row.in_progress { background: rgba(91,140,255,0.11); border-color: rgba(91,140,255,0.22); color: #f3f6fc; font-weight: 500; }
-.todo-ico { width: 14px; height: 14px; flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center; margin-top: 1px; font-size: 12px; }
-.todo-dot-pulse { width: 7px; height: 7px; border-radius: 999px; background: #5b8cff; box-shadow: 0 0 0 0 rgba(91,140,255,0.6); animation: todo-pulse 1.5s infinite; }
-@keyframes todo-pulse { 0% { box-shadow: 0 0 0 0 rgba(91,140,255,0.55); } 70% { box-shadow: 0 0 0 6px rgba(91,140,255,0); } 100% { box-shadow: 0 0 0 0 rgba(91,140,255,0); } }
-.todo-focus { font-size: 11.5px; color: var(--text-muted); font-weight: 400; margin-top: 2px; }
-.todo-collapsed { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 12px; cursor: pointer; user-select: none; font-size: 12.5px; }
-.todo-collapsed:hover { background: rgba(255,255,255,0.02); }
-.todo-collapsed-left { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1; }
-.todo-collapsed-title { color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Progress Checklist — Minimal Vertical Timeline Rail */
+#streaming-todos:empty { display: none; }
+.todo-dock {
+  margin: 4px 0 10px;
+  padding: 2px 2px 2px 1px;
+  user-select: text;
+}
+.todo-rail {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+}
+.todo-row {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: 11px;
+  padding: 0 0 10px;
+  font-size: 13px;
+  line-height: 1.42;
+}
+.todo-row:last-child { padding-bottom: 0; }
+.todo-node-col {
+  position: relative;
+  width: 14px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  align-self: stretch;
+}
+.todo-node-col::before {
+  content: "";
+  position: absolute;
+  top: 17px;
+  bottom: -11px;
+  left: 50%;
+  width: 1px;
+  transform: translateX(-50%);
+  background: #222a36;
+}
+.todo-row.done .todo-node-col::before,
+.todo-row.skipped .todo-node-col::before {
+  background: rgba(70, 181, 90, 0.28);
+}
+.todo-row:last-child .todo-node-col::before { display: none; }
+.todo-ico {
+  width: 14px;
+  height: 14px;
+  margin-top: 2px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  z-index: 1;
+}
+.saved-todos-btn .todo-ico { margin-top: 0; }
+.todo-dot-pending {
+  width: 8px;
+  height: 8px;
+  border-radius: 99px;
+  border: 1.5px solid #465264;
+  background: var(--bg);
+  display: block;
+}
+@keyframes todo-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(88, 166, 255, 0.45); opacity: 1; }
+  50% { box-shadow: 0 0 0 3.5px rgba(88, 166, 255, 0); opacity: 0.82; }
+}
+.todo-dot-active {
+  width: 8px;
+  height: 8px;
+  border-radius: 99px;
+  background: var(--accent);
+  display: block;
+  animation: todo-pulse 1.8s ease-in-out infinite;
+}
+.todo-row-body { min-width: 0; flex: 1; }
+.todo-row-line {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+}
+.todo-row-title { min-width: 0; flex: 1; }
+.todo-row.done .todo-row-title { color: #7d8897; }
+.todo-row.pending .todo-row-title { color: #616d7f; }
+.todo-row.skipped .todo-row-title { color: #566173; text-decoration: line-through; }
+.todo-row.failed .todo-row-title { color: #ffa198; }
+.todo-row.in_progress .todo-row-title { color: #e6edf3; font-weight: 500; }
+.todo-count {
+  flex-shrink: 0;
+  color: var(--text-dim);
+  font-size: 11.5px;
+  font-weight: 450;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+}
+.todo-focus {
+  font-size: 12px;
+  line-height: 1.38;
+  color: #7d8897;
+  font-weight: 400;
+  margin-top: 2px;
+}
 
-.saved-todos { margin: 6px 0 8px; }
-.saved-todos-btn { display: inline-flex; align-items: center; gap: 6px; padding: 4px 9px; border-radius: 7px; border: 1px solid #242c3c; background: #141923; color: var(--text-muted); font-size: 12px; cursor: pointer; }
-.saved-todos-btn:hover { color: var(--text); border-color: #323d52; }
-.saved-todos-body { margin-top: 6px; padding: 6px 8px; border-radius: 9px; border: 1px solid #242c3c; background: #141923; display: none; flex-direction: column; gap: 3px; }
-.saved-todos.expanded .saved-todos-body { display: flex; }
+.saved-todos { margin: 4px 0 10px; }
+.saved-todos-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 8px 4px 7px;
+  margin-left: -7px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-muted);
+  font-family: var(--font);
+  font-size: 12.5px;
+  font-weight: 450;
+  line-height: 1.35;
+  cursor: pointer;
+  font-variant-numeric: tabular-nums;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+.saved-todos-btn:hover { background: rgba(255, 255, 255, 0.04); color: var(--text); }
+.saved-todos-caret {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-dim);
+  transition: transform 0.18s ease;
+}
+.saved-todos.expanded .saved-todos-caret { transform: rotate(90deg); }
+.saved-todos-body {
+  margin-top: 6px;
+  padding: 4px 2px 6px 4px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .todo-dot-active { animation: none; }
+  .saved-todos-caret { transition: none; }
+}
+
+/* Interactive header popovers (Cost & Context) */
+.hdr-pop {
+  position: fixed; top: 44px; right: 16px; width: 280px; z-index: 65;
+  background: #141a23; border: 1px solid #2a3342; border-radius: 12px;
+  padding: 12px 13px; display: flex; flex-direction: column; gap: 10px;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.55);
+  font-size: 12.5px; color: var(--text);
+}
+.hdr-pop-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.hdr-pop-title { font-weight: 600; font-size: 12.5px; color: #f0f6fc; }
+.hdr-pop-badge {
+  font-size: 10px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase;
+  padding: 1.5px 6px; border-radius: 99px;
+}
+.hdr-pop-badge.live { color: #56d364; background: rgba(63, 185, 80, 0.14); }
+.hdr-pop-badge.est { color: var(--text-muted); background: var(--surface-hover); }
+.hdr-pop-row { display: flex; align-items: center; justify-content: space-between; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.hdr-pop-row strong { color: var(--text); font-weight: 500; }
+.hdr-pop-note { font-size: 11.5px; color: var(--text-dim); line-height: 1.4; }
+.hdr-pop-actions { display: flex; align-items: center; gap: 6px; padding-top: 2px; border-top: 1px solid var(--border-subtle); }
+.hdr-pop-btn {
+  flex: 1; background: var(--surface-2); border: 1px solid var(--border); color: var(--text-muted);
+  border-radius: 7px; padding: 5px 8px; font-size: 12px; cursor: pointer; font-family: var(--font);
+  transition: color 0.12s, background 0.12s, border-color 0.12s;
+}
+.hdr-pop-btn:hover { color: var(--text); background: var(--surface-hover); border-color: #3a4454; }
+.hdr-pop-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.hdr-pop-btn:disabled:hover { color: var(--text-muted); background: var(--surface-2); border-color: var(--border); }
+.hdr-pop-err { font-size: 11.5px; color: var(--red); line-height: 1.35; }
+.ctx-bar-wrap { position: relative; height: 6px; border-radius: 99px; background: rgba(255,255,255,0.08); overflow: visible; }
+.ctx-bar-fill { height: 100%; border-radius: 99px; background: var(--accent); transition: width 0.25s ease; }
+.ctx-bar-fill.warn { background: var(--yellow); }
+.ctx-bar-fill.crit { background: var(--red); }
+.ctx-bar-tick { position: absolute; left: 85%; top: -2px; bottom: -2px; width: 1.5px; background: rgba(255,255,255,0.35); border-radius: 1px; }
+.composer-cost, .context-ring-wrap { cursor: pointer; }
+
+/* Composer + attach button & attachment chips */
+.bar-add-btn {
+  background: #171d27; border: 1px solid #262f3d; color: #8b949e; cursor: pointer;
+  width: 28px; height: 28px; border-radius: 8px; font-size: 16px; line-height: 1;
+  display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
+  transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+.bar-add-btn:hover { background: #232c3a; border-color: #364152; color: #f0f6fc; }
+.attach-strip { display: flex; flex-wrap: wrap; gap: 6px; }
+.attach-chip {
+  display: inline-flex; align-items: center; gap: 7px; max-width: 240px;
+  padding: 4px 8px 4px 5px; border-radius: 8px;
+  background: #1a222e; border: 1px solid #2b3545; font-size: 12px; color: #dce3ec;
+}
+.attach-chip-thumb { width: 22px; height: 22px; border-radius: 4px; object-fit: cover; flex-shrink: 0; }
+.attach-chip-ico { color: var(--text-muted); display: inline-flex; flex-shrink: 0; padding-left: 2px; }
+.attach-chip-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.attach-chip-rm { background: none; border: none; color: var(--text-dim); cursor: pointer; font-size: 14px; line-height: 1; padding: 0 2px; }
+.attach-chip-rm:hover { color: var(--text); }
+.drop-overlay {
+  position: absolute; inset: 10px; z-index: 55; border-radius: 14px;
+  border: 1.5px dashed rgba(88, 166, 255, 0.7); background: rgba(10, 13, 18, 0.82);
+  backdrop-filter: blur(4px);
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
+  color: #e6edf3; font-size: 14px; font-weight: 500; pointer-events: none;
+}
+.drop-overlay-sub { font-size: 12px; color: var(--text-muted); font-weight: 400; }
+
+/* Thread context menu & inline rename */
+.ctx-menu {
+  position: fixed; z-index: 90; min-width: 170px; padding: 5px;
+  background: #161b22; border: 1px solid #2b3444; border-radius: 10px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+  display: flex; flex-direction: column; gap: 1px;
+}
+.ctx-item {
+  display: flex; align-items: center; gap: 8px; padding: 6px 9px; border-radius: 6px;
+  border: none; background: transparent; color: var(--text); font-size: 13px;
+  cursor: pointer; text-align: left; font-family: var(--font); width: 100%;
+}
+.ctx-item:hover { background: var(--surface-hover); }
+.ctx-item.danger { color: #f87171; }
+.ctx-item.danger:hover { background: rgba(248, 81, 73, 0.14); }
+.ctx-sep { height: 1px; background: var(--border-subtle); margin: 3px 6px; }
+.th-rename-input {
+  flex: 1; min-width: 0; background: #0d1219; color: #f0f6fc;
+  border: 1px solid var(--accent); border-radius: 5px;
+  padding: 2px 6px; font-size: 13px; font-family: var(--font); outline: none;
+}
+
+/* Warm empty state */
+.empty-state {
+  flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  text-align: center; padding: 56px 24px 32px; gap: 10px; color: var(--text-muted);
+}
+.empty-icon {
+  width: 44px; height: 44px; border-radius: 13px;
+  background: #141a23; border: 1px solid #242d3b;
+  display: flex; align-items: center; justify-content: center; color: #b6c0cc; margin-bottom: 4px;
+}
+.empty-title { font-size: 17px; font-weight: 600; color: #e6edf3; letter-spacing: -0.01em; }
+.empty-sub { font-size: 13px; color: var(--text-dim); display: flex; align-items: center; gap: 6px; }
+.empty-hints { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 12px; }
+.empty-hint {
+  background: #131820; border: 1px solid #232b36; border-radius: 99px;
+  color: var(--text-muted); font-size: 12.5px; padding: 5px 12px; cursor: pointer;
+  font-family: var(--font); transition: background 0.12s, border-color 0.12s, color 0.12s;
+}
+.empty-hint:hover { background: #1a212d; border-color: #323e4f; color: var(--text); }
+
+/* Command palette polish */
+.pal-section {
+  font-size: 10.5px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase;
+  color: var(--text-dim); padding: 6px 8px 2px;
+}
+.pal-hit {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 7px 10px; border-radius: 6px; cursor: pointer; font-size: 13.5px; background: transparent;
+}
+.pal-hit.selected, .pal-hit:hover { background: var(--surface-hover); color: #f0f6fc; }
+.pal-hit-meta { font-size: 11.5px; color: var(--text-dim); font-family: var(--mono); flex-shrink: 0; }
+.kbd-hint {
+  font-family: var(--mono); font-size: 10.5px; color: var(--text-dim);
+  border: 1px solid var(--border); background: #10151c;
+  padding: 1px 5px; border-radius: 4px;
+}
+.chip-kbd { font-size: 10.5px; opacity: 0.65; margin-left: 4px; font-family: var(--mono); }
 
 #mink-tip {
   position: fixed;
@@ -900,11 +1289,14 @@
 <div id="root"></div>
 
 <div class="overlay hidden" id="palette-overlay">
-  <div class="modal" onclick="event.stopPropagation()">
-    <input class="field" id="palette-input" placeholder="Search threads, AGENTS.md, skills..." />
-    <div id="palette-hits" style="display:flex;flex-direction:column;gap:4px;max-height:280px;overflow-y:auto;"></div>
+  <div class="modal" onclick="event.stopPropagation()" style="width:540px;">
+    <input class="field" id="palette-input" placeholder="Search actions, threads, AGENTS.md, skills..." />
+    <div id="palette-hits" style="display:flex;flex-direction:column;gap:2px;max-height:340px;overflow-y:auto;"></div>
   </div>
 </div>
+
+<div id="header-popover-host"></div>
+<div id="thread-ctx-host"></div>
 
 <div class="overlay overlay-center hidden" id="model-modal-overlay">
   <div class="model-modal" id="model-modal-body" onclick="event.stopPropagation()"></div>
@@ -915,14 +1307,16 @@
   <button class="lightbox-nav prev" id="lb-prev" onclick="event.stopPropagation();stepLightbox(-1)" title="Previous">&#8249;</button>
   <div class="lightbox-stage" onclick="event.stopPropagation()">
     <img id="lb-img" src="" alt="" />
+    <iframe id="lb-frame" class="lightbox-frame hidden" sandbox="allow-scripts" src="about:blank" title="HTML Artifact"></iframe>
   </div>
   <button class="lightbox-nav next" id="lb-next" onclick="event.stopPropagation();stepLightbox(1)" title="Next">&#8250;</button>
   <div class="lightbox-bar" onclick="event.stopPropagation()">
     <div class="lightbox-prompt" id="lb-prompt"></div>
     <div class="lightbox-actions">
-      <button class="lightbox-btn" onclick="copyLightboxImage()">Copy</button>
-      <button class="lightbox-btn" onclick="saveLightboxImage()">Save</button>
-      <button class="lightbox-btn" onclick="useLightboxAsReference()">Use as reference</button>
+      <button class="lightbox-btn" id="lb-copy-btn" onclick="copyLightboxImage()">Copy</button>
+      <button class="lightbox-btn" id="lb-save-btn" onclick="saveLightboxImage()">Save</button>
+      <button class="lightbox-btn hidden" id="lb-open-btn" onclick="openLightboxInBrowser()">Open in browser</button>
+      <button class="lightbox-btn" id="lb-ref-btn" onclick="useLightboxAsReference()">Use as reference</button>
     </div>
   </div>
 </div>
@@ -953,19 +1347,32 @@ let state = {
   turn_views: {},
   context_by_thread: {},
   context_max: 16384,
+  compacting_thread_id: null,
+  compact_error: null,
   live_turn_starts: {},
   expanded_traces: {},
   expanded_trace_items: {},
+  open_cost_keys: {},
   queued_by_thread: {},
+  drafts: {},
   composer_draft: "",
+  composer_draft_tid: null,
   focus_composer: false,
   auto_scroll: true,
   entering_msg_key: null,
   entering_stream_thread_id: null,
   ref_image: null,
+  attachments: [],
+  header_popover: null,
+  renaming_thread_id: null,
+  ctx_menu: null,
+  palette_query: "",
+  palette_vault_hits: [],
+  palette_idx: 0,
+  palette_items: [],
+  drag_active: false,
   lightbox_items: [],
   lightbox_index: 0,
-  todo_collapsed: false,
   expanded_saved_todos: {},
   pending_approvals: [],
   pending_suggestions: [],
@@ -1006,9 +1413,9 @@ const ICON_STOP_SQ = `<svg width="12" height="12" viewBox="0 0 24 24" fill="curr
 const ICON_RESTART = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>`;
 
 const TRUST_LEVELS = [
-  { id: "read_only", label: "Read-only", desc: "Read files only; no edits, shell, or web", icon: ICON_LOCK },
-  { id: "approve_for_me", label: "Approve for me", desc: "Folder edits + web allowed; ask for shell & outside writes", icon: ICON_SHIELD },
-  { id: "full_access", label: "Full access", desc: "Unrestricted host access (asks on destructive)", icon: ICON_ALERT },
+  { id: "read_only", label: "Read-only", icon: ICON_LOCK },
+  { id: "approve_for_me", label: "Approve for me", icon: ICON_SHIELD },
+  { id: "full_access", label: "Full access", icon: ICON_ALERT },
 ];
 function trustInfo(id) {
   return TRUST_LEVELS.find(t => t.id === id) || TRUST_LEVELS[1];
@@ -1022,6 +1429,10 @@ window.removeFolderFromModal = (id) => {
   post("remove_folder", { folder_id: id });
 };
 window.newFolderChat = (id) => {
+  const comp = document.getElementById("composer");
+  if (comp && state.composer_draft_tid) {
+    setComposerDraft(state.composer_draft_tid, comp.value, { immediate: true });
+  }
   state.main_view = "chat";
   state.focus_composer = true;
   state.auto_scroll = true;
@@ -1036,7 +1447,156 @@ document.addEventListener("click", (e) => {
     state.trust_menu_open = false;
     render();
   }
+  if (state.header_popover && !e.target.closest("#hdr-pop-box") && !e.target.closest("#composer-meta-row") && !e.target.closest("#composer-ctx-slot")) {
+    closeHeaderPopover();
+  }
+  if (state.ctx_menu && !e.target.closest(".ctx-menu")) {
+    closeThreadCtxMenu();
+  }
 });
+
+window.prefillComposer = (text) => {
+  const tid = state.active_thread && state.active_thread.meta.id;
+  setComposerDraft(tid, text, { immediate: true });
+  state.focus_composer = true;
+  const comp = document.getElementById("composer");
+  if (comp) {
+    comp.value = text;
+    comp.style.height = "auto";
+    comp.style.height = Math.min(180, comp.scrollHeight) + "px";
+    comp.focus();
+  }
+};
+
+let draftSaveTimer = null;
+function flushDraftSave(tid, text) {
+  if (draftSaveTimer) {
+    clearTimeout(draftSaveTimer);
+    draftSaveTimer = null;
+  }
+  if (!tid) return;
+  post("save_draft", { thread_id: tid, text: text || "" });
+}
+function setComposerDraft(tid, text, opts) {
+  const val = text || "";
+  state.composer_draft = val;
+  state.composer_draft_tid = tid || null;
+  if (!tid) return;
+  if (!state.drafts || typeof state.drafts !== "object") state.drafts = {};
+  if (val) state.drafts[tid] = val;
+  else delete state.drafts[tid];
+  if (opts && opts.immediate) {
+    flushDraftSave(tid, val);
+  } else {
+    if (draftSaveTimer) clearTimeout(draftSaveTimer);
+    draftSaveTimer = setTimeout(() => {
+      draftSaveTimer = null;
+      post("save_draft", { thread_id: tid, text: state.drafts[tid] || "" });
+    }, 180);
+  }
+}
+window.addEventListener("beforeunload", () => {
+  const comp = document.getElementById("composer");
+  const tid = state.active_thread && state.active_thread.meta.id;
+  if (comp && tid) flushDraftSave(tid, comp.value);
+});
+
+window.removeAttachment = (idx) => {
+  state.attachments = (state.attachments || []).filter((_, i) => i !== idx);
+  render();
+};
+
+function updateDropOverlayDom() {
+  const zone = document.getElementById("chat-drop-zone");
+  if (!zone) return;
+  const existing = zone.querySelector(".drop-overlay");
+  if (state.drag_active && !existing) {
+    const ov = document.createElement("div");
+    ov.className = "drop-overlay";
+    ov.innerHTML = `<div>Drop files or images to attach</div><div class="drop-overlay-sub">Images save to ~/mink/media</div>`;
+    zone.prepend(ov);
+  } else if (!state.drag_active && existing) {
+    existing.remove();
+  }
+}
+
+function saveFileList(files) {
+  for (const file of Array.from(files || [])) {
+    if (!file) continue;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const res = String(reader.result || "");
+      const comma = res.indexOf(",");
+      const b64 = comma >= 0 ? res.slice(comma + 1) : res;
+      if (!b64) return;
+      post("save_attachment", {
+        name: file.name || (file.type && file.type.startsWith("image/") ? "pasted-image.png" : "attachment"),
+        mime: file.type || "",
+        data_base64: b64,
+      });
+    };
+    reader.readAsDataURL(file);
+  }
+}
+
+function handleClipboardFiles(cd) {
+  if (!cd) return false;
+  const files = [];
+  if (cd.items) {
+    for (const item of Array.from(cd.items)) {
+      if (item.kind === "file") {
+        const f = item.getAsFile();
+        if (f) files.push(f);
+      }
+    }
+  } else if (cd.files && cd.files.length > 0) {
+    files.push(...Array.from(cd.files));
+  }
+  if (files.length > 0) {
+    saveFileList(files);
+    return true;
+  }
+  return false;
+}
+
+window.startRenameThread = (id) => {
+  closeThreadCtxMenu();
+  state.renaming_thread_id = id;
+  render();
+};
+
+window.openThreadCtxMenu = (e, id) => {
+  e.preventDefault();
+  e.stopPropagation();
+  const vw = window.innerWidth || 1024;
+  const vh = window.innerHeight || 768;
+  const x = Math.min(vw - 184, e.clientX);
+  const y = Math.min(vh - 160, e.clientY);
+  state.ctx_menu = { id, x, y };
+  renderThreadCtxMenu();
+};
+
+window.closeThreadCtxMenu = () => {
+  state.ctx_menu = null;
+  const host = document.getElementById("thread-ctx-host");
+  if (host) host.innerHTML = "";
+};
+
+function renderThreadCtxMenu() {
+  const host = document.getElementById("thread-ctx-host");
+  if (!host) return;
+  if (!state.ctx_menu) { host.innerHTML = ""; return; }
+  const { id, x, y } = state.ctx_menu;
+  const safeId = esc(id).replace(/'/g, "\\'");
+  const isActive = state.active_thread && state.active_thread.meta.id === id;
+  host.innerHTML = `<div class="ctx-menu" style="left:${Math.round(x)}px;top:${Math.round(y)}px;" onclick="event.stopPropagation()">
+    <button class="ctx-item" onclick="startRenameThread('${safeId}')">Rename</button>
+    ${isActive ? `<button class="ctx-item" onclick="closeThreadCtxMenu();post('fork_thread',{up_to_index:null})">Fork thread</button>` : ""}
+    <button class="ctx-item" onclick="closeThreadCtxMenu();post('reveal_thread',{id:'${safeId}'})">Reveal in Finder</button>
+    <div class="ctx-sep"></div>
+    <button class="ctx-item danger" onclick="closeThreadCtxMenu();post('delete_thread',{id:'${safeId}'})">Delete</button>
+  </div>`;
+}
 
 function esc(s) {
   return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -1065,11 +1625,50 @@ function renderDownloadBar(dl) {
   </div>`;
 }
 
+function flashCopied(btn, origLabel) {
+  if (!btn) return;
+  const prev = origLabel != null ? origLabel : (btn.dataset.origLabel || btn.textContent || "Copy");
+  btn.dataset.origLabel = prev;
+  btn.textContent = "Copied ✓";
+  btn.classList.add("copied");
+  if (btn._copyTimer) clearTimeout(btn._copyTimer);
+  btn._copyTimer = setTimeout(() => {
+    btn.textContent = btn.dataset.origLabel || prev;
+    btn.classList.remove("copied");
+    btn._copyTimer = 0;
+  }, 1200);
+}
+
+window.copyCode = (btn) => {
+  const pre = btn && btn.nextElementSibling;
+  const code = pre && pre.querySelector ? pre.querySelector("code") : null;
+  if (code) {
+    navigator.clipboard.writeText(code.textContent || "");
+    flashCopied(btn, "Copy");
+  }
+};
+
+window.openPathChip = (path, line) => {
+  post("open_file_path", { path, line: line ? Number(line) : null });
+};
+
+function maybeRenderPathChip(inner) {
+  const s = String(inner || "").trim();
+  if (!s || s.length > 180 || /\s/.test(s) || /^https?:\/\//i.test(s)) return null;
+  const m = /^((?:~\/|\/|\.\.?\/|[A-Za-z0-9._-]+\/)[A-Za-z0-9._\/-]+\.[A-Za-z0-9]+|[A-Za-z0-9._-]+\.(?:rs|js|ts|tsx|jsx|py|go|md|toml|yaml|yml|json|html|css|sh|swift|c|cpp|h|sql))(?::(\d+))?(?::\d+)?$/.exec(s);
+  if (!m) return null;
+  const filePath = m[1];
+  const line = m[2] ? Number(m[2]) : null;
+  const safePath = esc(filePath).replace(/'/g, "\\'");
+  return `<span class="path-chip" role="button" tabindex="0" title="Click to open ${esc(filePath)}${line ? ":" + line : ""}" onclick="event.stopPropagation();openPathChip('${safePath}',${line || "null"})">${esc(filePath)}${line ? `<span class="path-line">:${line}</span>` : ""}</span>`;
+}
+
 function renderInline(raw) {
   const codes = [];
   const withPlaceholders = String(raw || "").replace(/`([^`\n]+)`/g, (_, inner) => {
     const idx = codes.length;
-    codes.push(`<code>${esc(inner)}</code>`);
+    const chip = maybeRenderPathChip(inner);
+    codes.push(chip || `<code>${esc(inner)}</code>`);
     return `\u0000CODE_${idx}\u0000`;
   });
   let s = esc(withPlaceholders);
@@ -1307,7 +1906,7 @@ function renderMarkdown(md) {
     }
     const lang = (m[1] || "").trim();
     const code = m[2] || "";
-    html += `<pre>${lang ? `<span class="code-lang">${esc(lang)}</span>` : ""}<button class="copy-btn" onclick="navigator.clipboard.writeText(this.nextElementSibling.textContent)">Copy</button><code>${esc(code)}</code></pre>`;
+    html += `<div class="code-block">${lang ? `<span class="code-lang">${esc(lang)}</span>` : ""}<button class="copy-btn" onclick="copyCode(this)">Copy</button><pre><code>${esc(code)}</code></pre></div>`;
     last = fenceRe.lastIndex;
   }
   if (last < src.length) {
@@ -1384,10 +1983,48 @@ function savedTraceDurationMs(m, steps) {
   return sum > 0 ? sum : null;
 }
 
+function clearDiscWhenClosed(wrap, disc) {
+  if (!wrap || !disc || wrap.classList.contains("expanded")) return;
+  const onEnd = (e) => {
+    if (e.target !== disc || e.propertyName !== "grid-template-rows") return;
+    disc.removeEventListener("transitionend", onEnd);
+    if (!wrap.classList.contains("expanded")) {
+      const inner = disc.firstElementChild;
+      if (inner) inner.innerHTML = "";
+    }
+  };
+  disc.addEventListener("transitionend", onEnd);
+  setTimeout(() => {
+    disc.removeEventListener("transitionend", onEnd);
+    if (!wrap.classList.contains("expanded")) {
+      const inner = disc.firstElementChild;
+      if (inner) inner.innerHTML = "";
+    }
+  }, 260);
+}
+
 window.toggleTraceSummary = (key, el) => {
   const wrap = el && el.closest(".trace-summary");
   if (!wrap) return;
-  const open = wrap.classList.toggle("expanded");
+  const willOpen = !wrap.classList.contains("expanded");
+  const disc = wrap.querySelector(":scope > .disc-wrap");
+  const msgIdxAttr = wrap.getAttribute("data-msg-idx");
+  if (willOpen && disc && msgIdxAttr != null && msgIdxAttr !== "") {
+    const inner = disc.firstElementChild;
+    if (inner && !inner.firstElementChild) {
+      const msgs = (state.active_thread && state.active_thread.messages) || [];
+      const m = msgs[Number(msgIdxAttr)];
+      if (m) {
+        const steps = savedMessageSteps(m);
+        inner.innerHTML = `<div class="trace-summary-body">${steps.map(renderTraceStep).join("")}</div>`;
+        void disc.offsetHeight;
+      }
+    }
+  }
+  const open = wrap.classList.toggle("expanded", willOpen);
+  if (!open && disc && msgIdxAttr != null && msgIdxAttr !== "") {
+    clearDiscWhenClosed(wrap, disc);
+  }
   if (key) {
     if (open) state.expanded_traces[key] = true;
     else delete state.expanded_traces[key];
@@ -1427,8 +2064,145 @@ function clearLiveTraceState(threadId) {
   }
 }
 
+function parseToolArgs(raw) {
+  if (raw && typeof raw === "object") return raw;
+  try { return JSON.parse(String(raw || "{}")); } catch { return null; }
+}
+
+function buildUnifiedDiffRows(oldText, newText) {
+  const a = String(oldText || "").split("\n");
+  const b = String(newText || "").split("\n");
+  let prefix = 0;
+  while (prefix < a.length && prefix < b.length && a[prefix] === b[prefix]) prefix++;
+  let aEnd = a.length;
+  let bEnd = b.length;
+  while (aEnd > prefix && bEnd > prefix && a[aEnd - 1] === b[bEnd - 1]) {
+    aEnd--; bEnd--;
+  }
+  const rows = [];
+  const ctxStart = Math.max(0, prefix - 2);
+  if (ctxStart > 0) rows.push({ kind: "sep", text: `··· ${ctxStart} unchanged line${ctxStart === 1 ? "" : "s"}` });
+  for (let i = ctxStart; i < prefix; i++) rows.push({ kind: "ctx", sig: " ", text: a[i] });
+  let dels = 0, adds = 0;
+  for (let i = prefix; i < aEnd; i++) { rows.push({ kind: "del", sig: "-", text: a[i] }); dels++; }
+  for (let i = prefix; i < bEnd; i++) { rows.push({ kind: "add", sig: "+", text: b[i] }); adds++; }
+  const ctxEnd = Math.min(a.length, aEnd + 2);
+  for (let i = aEnd; i < ctxEnd; i++) rows.push({ kind: "ctx", sig: " ", text: a[i] });
+  const tail = a.length - ctxEnd;
+  if (tail > 0) rows.push({ kind: "sep", text: `··· ${tail} unchanged line${tail === 1 ? "" : "s"}` });
+  return { rows, dels, adds };
+}
+
+function renderDiffViewHtml(oldText, newText) {
+  const { rows, dels, adds } = buildUnifiedDiffRows(oldText, newText);
+  const capped = rows.length > 140 ? rows.slice(0, 140) : rows;
+  const html = capped.map(r => {
+    if (r.kind === "sep") return `<div class="diff-ln sep">${esc(r.text)}</div>`;
+    return `<div class="diff-ln ${r.kind}"><span class="diff-sig">${r.sig}</span><span>${esc(r.text || " ")}</span></div>`;
+  }).join("") + (rows.length > 140 ? `<div class="diff-ln sep">··· ${rows.length - 140} more lines</div>` : "");
+  return { html: `<div class="diff-view">${html}</div>`, dels, adds };
+}
+
+function renderInlinePathBtn(fp, line) {
+  if (!fp) return "";
+  const safe = esc(fp).replace(/'/g, "\\'");
+  return `<span class="path-chip" title="Open ${esc(fp)}" onclick="event.stopPropagation();event.preventDefault();openPathChip('${safe}',${line || "null"})">${esc(fp)}${line ? `<span class="path-line">:${line}</span>` : ""}</span>`;
+}
+
+function extractShellExitCode(output, isError) {
+  if (output == null) return { label: "running", cls: "run", body: "" };
+  const text = String(output);
+  const m = /"exit_code"\s*:\s*(-?\d+)/.exec(text) || /exit(?:ed with)? (?:status|code)[:\s]+(-?\d+)/i.exec(text);
+  let body = text;
+  try {
+    const parsed = JSON.parse(text);
+    if (parsed && typeof parsed === "object") {
+      const code = parsed.exit_code != null ? parsed.exit_code : (parsed.status != null ? parsed.status : (isError ? 1 : 0));
+      const parts = [];
+      if (parsed.stdout) parts.push(String(parsed.stdout).replace(/\s+$/, ""));
+      if (parsed.stderr) parts.push(String(parsed.stderr).replace(/\s+$/, ""));
+      body = parts.join("\n") || (parsed.result ? String(parsed.result) : "");
+      return { label: `exit ${code}`, cls: Number(code) === 0 && !isError ? "ok" : "err", body };
+    }
+  } catch {}
+  if (m) {
+    const code = Number(m[1]);
+    return { label: `exit ${code}`, cls: code === 0 && !isError ? "ok" : "err", body };
+  }
+  return { label: isError ? "error" : "ok", cls: isError ? "err" : "ok", body };
+}
+
 function renderTraceTool(tc) {
   const dot = tc.output == null ? "t-run" : (tc.is_error ? "t-err" : "t-ok");
+  const args = parseToolArgs(tc.arguments);
+
+  if (tc.name === "edit_file" && args && (args.old_text != null || args.new_text != null)) {
+    const diff = renderDiffViewHtml(args.old_text || "", args.new_text || "");
+    const statusNote = tc.output != null && tc.is_error
+      ? `<pre class="shell-out" style="color:#ffa198;border-top:1px solid var(--border-subtle);">${esc(tc.output)}</pre>`
+      : "";
+    return `<details class="tool-card" open>
+      <summary class="tool-card-head">
+        <span class="t-dot ${dot}"></span>
+        <span>edit</span>
+        ${renderInlinePathBtn(args.path || "")}
+        <span style="flex:1;"></span>
+        <span class="tool-card-meta">${diff.adds ? `<span class="diff-stat-add">+${diff.adds}</span>` : ""}${diff.dels ? `<span class="diff-stat-del">-${diff.dels}</span>` : ""}</span>
+      </summary>
+      ${diff.html}${statusNote}
+    </details>`;
+  }
+
+  if (tc.name === "write_file" && args && args.path) {
+    const lineCount = args.content != null ? String(args.content).split("\n").length : 0;
+    const preview = args.content != null ? renderDiffViewHtml("", args.content).html : "";
+    const statusNote = tc.output != null && tc.is_error
+      ? `<pre class="shell-out" style="color:#ffa198;border-top:1px solid var(--border-subtle);">${esc(tc.output)}</pre>`
+      : "";
+    return `<details class="tool-card">
+      <summary class="tool-card-head">
+        <span class="t-dot ${dot}"></span>
+        <span>write</span>
+        ${renderInlinePathBtn(args.path)}
+        <span style="flex:1;"></span>
+        <span class="tool-card-meta">${lineCount ? `<span class="diff-stat-add">+${lineCount} lines</span>` : ""}</span>
+      </summary>
+      ${preview}${statusNote}
+    </details>`;
+  }
+
+  if (tc.name === "run_shell" && args && args.command) {
+    const sh = extractShellExitCode(tc.output, tc.is_error);
+    const bodyHtml = tc.output == null
+      ? `<div class="shell-out empty">Running…</div>`
+      : (sh.body.trim() ? `<pre class="shell-out">${esc(sh.body)}</pre>` : `<div class="shell-out empty">(no output)</div>`);
+    return `<details class="tool-card"${tc.is_error ? " open" : ""}>
+      <summary class="tool-card-head">
+        <span class="t-dot ${dot}"></span>
+        <span class="tool-card-cmd">$ ${esc(args.command)}</span>
+        <span class="exit-badge ${sh.cls}">${esc(sh.label)}</span>
+      </summary>
+      ${args.cwd ? `<div style="padding:3px 10px;font-family:var(--mono);font-size:11px;color:var(--text-dim);border-bottom:1px solid var(--border-subtle);background:#10151d;">cwd: ${esc(args.cwd)}</div>` : ""}
+      ${bodyHtml}
+    </details>`;
+  }
+
+  if ((tc.name === "read_file" || tc.name === "list_dir" || tc.name === "search_files") && args && args.path) {
+    const meta = tc.name === "read_file" && (args.start_line || args.end_line)
+      ? `${args.start_line || 1}–${args.end_line || "end"}`
+      : (tc.name === "search_files" && args.pattern ? `/${args.pattern}/` : "");
+    return `<details class="tool-card">
+      <summary class="tool-card-head">
+        <span class="t-dot ${dot}"></span>
+        <span>${esc(tc.name)}</span>
+        ${renderInlinePathBtn(args.path, args.start_line || null)}
+        <span style="flex:1;"></span>
+        ${meta ? `<span class="tool-card-meta">${esc(meta)}</span>` : ""}
+      </summary>
+      ${tc.output != null ? `<pre class="shell-out">${esc(tc.output)}</pre>` : `<div class="shell-out empty">Running…</div>`}
+    </details>`;
+  }
+
   return `<details class="tool-pill">
     <summary><span class="t-dot ${dot}"></span><span>${esc(tc.name)}</span></summary>
     <pre class="tool-pre">${esc(tc.arguments)}${tc.output != null ? "\n\n" + esc(tc.output) : ""}</pre>
@@ -1437,14 +2211,14 @@ function renderTraceTool(tc) {
 
 function renderTraceStep(step) {
   if (step.kind === "thought") {
-    return `<div class="trace-item"><div class="trace-line" onclick="toggleTrace(this)" title="Click to toggle thought">${ICON_CHEVRON_RIGHT}<span>${esc(fmtThoughtLabel(step.duration_ms))}</span></div><div class="trace-detail" style="white-space:pre-wrap;max-height:220px;overflow-y:auto;">${esc(step.text)}</div></div>`;
+    return `<div class="trace-item"><div class="trace-line" onclick="toggleTrace(this)" title="Click to toggle thought">${ICON_CHEVRON_RIGHT}<span>${esc(fmtThoughtLabel(step.duration_ms))}</span></div><div class="disc-wrap"><div class="disc-inner"><div class="trace-detail" style="white-space:pre-wrap;max-height:220px;overflow-y:auto;">${esc(step.text)}</div></div></div></div>`;
   }
   if (step.kind === "tool_group") {
     const calls = step.calls || [];
     const n = calls.length;
     const lbl = n === 1 ? "1 tool used" : `${n} tools used`;
     const names = calls.map(c => c.name).join(", ");
-    return `<div class="trace-item"><div class="trace-line" onclick="toggleTrace(this)" title="Click to toggle tools">${ICON_TOOLS}<span>${lbl}</span>${names ? `<span class="trace-sub">${esc(names)}</span>` : ""}</div><div class="trace-detail">${calls.map(renderTraceTool).join("")}</div></div>`;
+    return `<div class="trace-item"><div class="trace-line" onclick="toggleTrace(this)" title="Click to toggle tools">${ICON_TOOLS}<span>${lbl}</span>${names ? `<span class="trace-sub">${esc(names)}</span>` : ""}</div><div class="disc-wrap"><div class="disc-inner"><div class="trace-detail">${calls.map(renderTraceTool).join("")}</div></div></div></div>`;
   }
   return "";
 }
@@ -1464,7 +2238,7 @@ function savedMessageSteps(m) {
   return steps;
 }
 
-function renderSavedTrace(m, key) {
+function renderSavedTrace(m, key, msgIdx) {
   const steps = savedMessageSteps(m);
   if (steps.length === 0) {
     return `<div class="turn-trace"><div class="trace-summary"><div class="trace-summary-line static"><span class="trace-robot">${ICON_ROBOT_SM}</span><span>Responded</span></div></div></div>`;
@@ -1472,7 +2246,10 @@ function renderSavedTrace(m, key) {
   const durMs = savedTraceDurationMs(m, steps);
   const label = fmtWorkedLabel(durMs);
   const expanded = !!state.expanded_traces[key];
-  return `<div class="turn-trace"><div class="trace-summary ${expanded ? "expanded" : ""}" data-trace-key="${esc(key)}"><button type="button" class="trace-summary-line" onclick="toggleTraceSummary('${esc(key)}', this)" title="Click to toggle steps"><span class="trace-robot">${ICON_ROBOT_SM}</span><span>${esc(label)}</span><span class="trace-caret">${ICON_CHEVRON_RIGHT}</span></button><div class="trace-summary-body">${steps.map(renderTraceStep).join("")}</div></div></div>`;
+  const lazy = msgIdx != null;
+  const bodyHtml = (!lazy || expanded) ? `<div class="trace-summary-body">${steps.map(renderTraceStep).join("")}</div>` : "";
+  const idxAttr = lazy ? ` data-msg-idx="${msgIdx}"` : "";
+  return `<div class="turn-trace"><div class="trace-summary ${expanded ? "expanded" : ""}" data-trace-key="${esc(key)}"${idxAttr}><button type="button" class="trace-summary-line" onclick="toggleTraceSummary('${esc(key)}', this)" title="Click to toggle steps"><span class="trace-robot">${ICON_ROBOT_SM}</span><span>${esc(label)}</span><span class="trace-caret">${ICON_CHEVRON_RIGHT}</span></button><div class="disc-wrap"><div class="disc-inner">${bodyHtml}</div></div></div></div>`;
 }
 
 function renderErrorCardHtml(errText) {
@@ -1531,14 +2308,14 @@ function renderLiveTraceHtml(tv) {
       const lbl = thoughtActive
         ? `<span class="trace-shimmer">Thinking</span>`
         : `<span>${esc(fmtThoughtLabel(s.duration_ms))}</span>`;
-      innerHtml += `<div class="${itemCls}" data-item-key="${esc(itemKey)}" ${thoughtActive ? 'data-live-think="1"' : ''}><div class="trace-line ${thoughtActive ? "active" : ""}" onclick="toggleTrace(this)" title="Click to toggle thought">${ICON_CHEVRON_RIGHT}${lbl}</div><div class="trace-detail" style="white-space:pre-wrap;max-height:220px;overflow-y:auto;">${esc(s.text || "")}</div></div>`;
+      innerHtml += `<div class="${itemCls}" data-item-key="${esc(itemKey)}" ${thoughtActive ? 'data-live-think="1"' : ''}><div class="trace-line ${thoughtActive ? "active" : ""}" onclick="toggleTrace(this)" title="Click to toggle thought">${ICON_CHEVRON_RIGHT}${lbl}</div><div class="disc-wrap"><div class="disc-inner"><div class="trace-detail" style="white-space:pre-wrap;max-height:220px;overflow-y:auto;">${esc(s.text || "")}</div></div></div></div>`;
     } else if (s.kind === "tool_group") {
       const group = s.calls || [];
       const n = group.length;
       const running = group.some(c => c.output == null);
       const lbl = running ? (n === 1 ? "1 tool running" : `${n} tools running`) : (n === 1 ? "1 tool used" : `${n} tools used`);
       const names = group.map(c => c.name).join(", ");
-      innerHtml += `<div class="${itemCls}" data-item-key="${esc(itemKey)}"><div class="trace-line ${running ? "active" : ""}" onclick="toggleTrace(this)" title="Click to toggle tools">${ICON_TOOLS}<span class="${running ? "trace-shimmer" : ""}">${lbl}</span>${names ? `<span class="trace-sub">${esc(names)}</span>` : ""}</div><div class="trace-detail">${group.map(renderTraceTool).join("")}</div></div>`;
+      innerHtml += `<div class="${itemCls}" data-item-key="${esc(itemKey)}"><div class="trace-line ${running ? "active" : ""}" onclick="toggleTrace(this)" title="Click to toggle tools">${ICON_TOOLS}<span class="${running ? "trace-shimmer" : ""}">${lbl}</span>${names ? `<span class="trace-sub">${esc(names)}</span>` : ""}</div><div class="disc-wrap"><div class="disc-inner"><div class="trace-detail">${group.map(renderTraceTool).join("")}</div></div></div></div>`;
     }
   }
 
@@ -1549,7 +2326,7 @@ function renderLiveTraceHtml(tv) {
     return `<div class="trace-summary"><div class="trace-summary-line static"><span class="trace-robot">${ICON_ROBOT_SM}</span><span class="${active ? "trace-shimmer" : ""}" ${active ? `data-live-timer="1" data-phase="${esc(tv.phase)}" data-start="${startMs}"` : ""}>${esc(label)}</span></div></div>`;
   }
 
-  return `<div class="trace-summary ${expanded ? "expanded" : ""}" data-trace-key="${esc(key)}"><button type="button" class="trace-summary-line" onclick="toggleTraceSummary('${esc(key)}', this)" title="Click to toggle steps"><span class="trace-robot">${ICON_ROBOT_SM}</span><span class="${active ? "trace-shimmer" : ""}" ${active ? `data-live-timer="1" data-phase="${esc(tv.phase)}" data-start="${startMs}"` : ""}>${esc(label)}</span><span class="trace-caret">${ICON_CHEVRON_RIGHT}</span></button><div class="trace-summary-body">${innerHtml}</div></div>`;
+  return `<div class="trace-summary ${expanded ? "expanded" : ""}" data-trace-key="${esc(key)}"><button type="button" class="trace-summary-line" onclick="toggleTraceSummary('${esc(key)}', this)" title="Click to toggle steps"><span class="trace-robot">${ICON_ROBOT_SM}</span><span class="${active ? "trace-shimmer" : ""}" ${active ? `data-live-timer="1" data-phase="${esc(tv.phase)}" data-start="${startMs}"` : ""}>${esc(label)}</span><span class="trace-caret">${ICON_CHEVRON_RIGHT}</span></button><div class="disc-wrap"><div class="disc-inner"><div class="trace-summary-body">${innerHtml}</div></div></div></div>`;
 }
 
 const CLOUD_PROVIDERS = [
@@ -1572,15 +2349,189 @@ function fmtUsd(v) {
   return `$${n.toFixed(2)}`;
 }
 
-function renderMsgCostHtml(m) {
+function fmtCostRow(v) {
+  const n = Number(v || 0);
+  if (!Number.isFinite(n) || n <= 0) return "$0.0000";
+  if (n < 0.0001) return "<$0.0001";
+  return `$${n.toFixed(4)}`;
+}
+
+function fmtCostTok(n) {
+  const v = Math.max(0, Math.round(Number(n) || 0));
+  if (v >= 1000) return `${(v / 1000).toFixed(1)}k`;
+  return String(v);
+}
+
+function buildCostBreakdownGroups(m) {
+  const bd = m && m.cost_breakdown;
+  if (bd) {
+    const mk = (name, r) => ({
+      name,
+      cTok: Number(r?.cached_tokens || 0),
+      fTok: Number(r?.fresh_tokens || 0),
+      cCost: Number(r?.cached_cost_usd || 0),
+      fCost: Number(r?.fresh_cost_usd || 0),
+    });
+    const harness = [mk("system", bd.system), mk("AGENTS.md", bd.agents_md)];
+    const skillsRow = mk("skills", bd.skills);
+    if (skillsRow.cTok + skillsRow.fTok > 0) harness.push(skillsRow);
+    harness.push(mk("tools", bd.tools));
+
+    const thread = [];
+    const summaryRow = mk("summary", bd.summary);
+    if (summaryRow.cTok + summaryRow.fTok > 0) thread.push(summaryRow);
+    thread.push(mk("messages", bd.messages), mk("tool output", bd.tool_output));
+
+    const reply = [mk("output", bd.output)];
+    const thinkRow = mk("thinking", bd.thinking);
+    if (thinkRow.cTok + thinkRow.fTok > 0) reply.push(thinkRow);
+
+    let groups = [];
+    if (harness.some(r => r.cTok + r.fTok > 0)) groups.push({ label: "harness", rows: harness });
+    if (thread.some(r => r.cTok + r.fTok > 0)) groups.push({ label: "thread", rows: thread });
+    if (reply.some(r => r.cTok + r.fTok > 0)) groups.push({ label: "reply", rows: reply });
+
+    const allRows = groups.flatMap(g => g.rows);
+    const hasCosts = allRows.some(r => r.cCost > 0 || r.fCost > 0);
+    const anyCached = allRows.some(r => r.cTok > 0);
+    let ratesReason = "";
+    if (!hasCosts) {
+      if (bd.input_rate_per_m == null) {
+        ratesReason = "rates unknown";
+      } else if (anyCached && bd.cached_rate_per_m == null) {
+        ratesReason = "cache rate unknown";
+      } else {
+        ratesReason = "per-row $ unavailable";
+      }
+    }
+
+    let ratioLabel = "";
+    if (bd.cache_reported && bd.input_rate_per_m > 0 && bd.cached_rate_per_m != null) {
+      const ratio = bd.cached_rate_per_m / bd.input_rate_per_m;
+      if (Number.isFinite(ratio) && ratio >= 0) {
+        ratioLabel = ` (${Number(ratio.toFixed(2))}×)`;
+      }
+    }
+    return {
+      groups,
+      cacheReported: Boolean(bd.cache_reported),
+      ratioLabel,
+      hasDetail: true,
+      hasCosts,
+      ratesReason,
+    };
+  }
+  const pt = Number(m?.prompt_tokens || 0);
+  const ct = Number(m?.completion_tokens || 0);
+  const cached = Math.min(pt, Number(m?.cached_prompt_tokens || 0));
+  const freshIn = Math.max(0, pt - cached);
+  const groups = [];
+  if (pt > 0) {
+    groups.push({
+      label: "thread",
+      rows: [{ name: "input", cTok: cached, fTok: freshIn, cCost: 0, fCost: 0 }],
+    });
+  }
+  if (ct > 0) {
+    groups.push({
+      label: "reply",
+      rows: [{ name: "output", cTok: 0, fTok: ct, cCost: 0, fCost: 0 }],
+    });
+  }
+  return {
+    groups,
+    cacheReported: m?.cached_prompt_tokens != null,
+    ratioLabel: "",
+    hasDetail: false,
+    hasCosts: false,
+    ratesReason: "summary only",
+  };
+}
+
+function msgCostTriggerLabel(m) {
+  const isEst = m.cost_estimated !== false;
+  return `${isEst ? "~" : ""}${fmtUsd(m.cost_usd)}`;
+}
+
+function renderCostStackInnerHtml(m) {
+  const { groups, cacheReported, ratioLabel, hasDetail, hasCosts, ratesReason } = buildCostBreakdownGroups(m);
+  if (!groups.length) return "";
+  const mode = hasCosts ? "cost" : "tok";
+  const allRows = groups.flatMap(g => g.rows);
+  const tot = r => mode === "cost" ? (r.cCost + r.fCost) : (r.cTok + r.fTok);
+  const max = Math.max(0.0000001, ...allRows.map(tot));
+  const groupsHtml = groups.map(g => `
+    <div class="cost-group">
+      <div class="cost-group-label">${esc(g.label)}</div>
+      ${g.rows.map(r => {
+        const c = mode === "cost" ? r.cCost : r.cTok;
+        const f = mode === "cost" ? r.fCost : r.fTok;
+        const fW = f > 0 ? Math.max(1.2, (f / max) * 100) : 0;
+        const cW = c > 0 ? Math.max(1.2, (c / max) * 100) : 0;
+        const total = c + f;
+        const text = mode === "cost" ? fmtCostRow(total) : fmtCostTok(total);
+        const zero = mode === "cost" ? total < 0.0005 : total === 0;
+        return `
+          <div class="cost-row">
+            <span class="cost-name">${esc(r.name)}</span>
+            <span class="cost-track">
+              <span class="cost-seg-cached" style="right:${fW.toFixed(2)}%;width:${cW.toFixed(2)}%"></span>
+              <span class="cost-seg-fresh" style="width:${fW.toFixed(2)}%"></span>
+            </span>
+            <span class="cost-val${zero ? " zero" : ""}">${esc(text)}</span>
+          </div>`;
+      }).join("")}
+    </div>
+  `).join("");
+  const keyParts = cacheReported
+    ? [`<span><i class="cost-sw c"></i>cached${esc(ratioLabel)}</span>`, `<span><i class="cost-sw f"></i>full rate</span>`]
+    : [`<span><i class="cost-sw f"></i>full rate</span>`, `<span>${hasDetail ? "cache not reported" : "summary only"}</span>`];
+  if (!hasCosts && ratesReason && ratesReason !== "summary only") {
+    keyParts.push(`<span>tok only · ${esc(ratesReason)}</span>`);
+  } else if (!hasCosts && hasDetail) {
+    keyParts.push(`<span>tok only</span>`);
+  }
+  return `${groupsHtml}<div class="cost-key">${keyParts.join("")}</div>`;
+}
+
+function renderMsgCostHtml(m, msgKey) {
   if (!m || m.cost_usd == null || !(Number(m.cost_usd) > 0)) return "";
   const isEst = m.cost_estimated !== false;
+  const isOpen = Boolean(msgKey && state.open_cost_keys[msgKey]);
   const parts = [];
   parts.push(isEst ? "Estimated from catalog pricing" : "Provider-reported cost");
   if ((m.prompt_tokens || 0) > 0 || (m.completion_tokens || 0) > 0) {
     parts.push(`${Number(m.prompt_tokens || 0).toLocaleString()} in · ${Number(m.completion_tokens || 0).toLocaleString()} out`);
   }
-  return `<span class="msg-cost" title="${esc(parts.join(" · "))}">${isEst ? "~" : ""}${fmtUsd(m.cost_usd)}</span>`;
+  parts.push("Click for breakdown");
+  return `<button type="button" class="msg-cost${isOpen ? " open" : ""}" data-cost-btn="${esc(msgKey)}" onclick="event.stopPropagation();toggleCostBreakdown('${esc(msgKey)}')" title="${esc(parts.join(" · "))}">${esc(msgCostTriggerLabel(m))}</button>`;
+}
+
+function renderMsgCostStackHtml(m, msgKey) {
+  if (!m || m.cost_usd == null || !(Number(m.cost_usd) > 0)) return "";
+  const isOpen = Boolean(msgKey && state.open_cost_keys[msgKey]);
+  if (!isOpen) return "";
+  return `<div class="cost-stack" data-cost-stack="${esc(msgKey)}">${renderCostStackInnerHtml(m)}</div>`;
+}
+
+function toggleCostBreakdown(msgKey) {
+  if (!msgKey) return;
+  if (state.open_cost_keys[msgKey]) {
+    delete state.open_cost_keys[msgKey];
+  } else {
+    state.open_cost_keys[msgKey] = true;
+  }
+  renderAppPreservingScroll();
+}
+
+function renderAppPreservingScroll() {
+  const scroller = document.getElementById("chat-scroll");
+  const prevTop = scroller ? scroller.scrollTop : null;
+  render();
+  const nextScroller = document.getElementById("chat-scroll");
+  if (nextScroller && prevTop != null) {
+    nextScroller.scrollTop = prevTop;
+  }
 }
 
 function renderComposerCostHtml() {
@@ -1595,7 +2546,7 @@ function renderComposerCostHtml() {
       const tipParts = [bal.source || "OpenRouter live balance"];
       if (lim != null) tipParts.push(`${fmtUsd(rem)} of ${fmtUsd(lim)} left`);
       if (bal.limit_reset) tipParts.push(`resets ${bal.limit_reset}`);
-      return `<span class="composer-cost${low ? " low" : ""}" title="${esc(tipParts.join(" · "))}">${esc(fmtUsd(rem))} left</span>`;
+      return `<span class="composer-cost${low ? " low" : ""}" onclick="event.stopPropagation();toggleHeaderPopover('cost')" title="${esc(tipParts.join(" · "))}">${esc(fmtUsd(rem))} left</span>`;
     }
     const label = bal.usage_daily_usd != null
       ? `${fmtUsd(bal.usage_daily_usd)} today`
@@ -1603,7 +2554,7 @@ function renderComposerCostHtml() {
     const tipParts = [bal.source || "OpenRouter live usage"];
     tipParts.push(`total ${fmtUsd(bal.usage_usd || 0)}`);
     if (bal.usage_monthly_usd != null) tipParts.push(`month ${fmtUsd(bal.usage_monthly_usd)}`);
-    return `<span class="composer-cost" title="${esc(tipParts.join(" · "))}">${esc(label)}</span>`;
+    return `<span class="composer-cost" onclick="event.stopPropagation();toggleHeaderPopover('cost')" title="${esc(tipParts.join(" · "))}">${esc(label)}</span>`;
   }
   const msgs = (state.active_thread && state.active_thread.messages) || [];
   let sum = 0;
@@ -1618,7 +2569,7 @@ function renderComposerCostHtml() {
     const tip = anyEst
       ? "Estimated spend in this chat (standard API keys don't expose live balance)"
       : "Reported spend in this chat";
-    return `<span class="composer-cost" title="${esc(tip)}">${anyEst ? "~" : ""}${esc(fmtUsd(sum))} chat</span>`;
+    return `<span class="composer-cost" onclick="event.stopPropagation();toggleHeaderPopover('cost')" title="${esc(tip)}">${anyEst ? "~" : ""}${esc(fmtUsd(sum))} chat</span>`;
   }
   return "";
 }
@@ -1626,6 +2577,7 @@ function renderComposerCostHtml() {
 function updateComposerMetaDom() {
   const row = document.getElementById("composer-meta-row");
   if (row) row.innerHTML = renderComposerCostHtml();
+  if (state.header_popover === "cost") renderHeaderPopover();
 }
 
 function fmtCompactTokens(n) {
@@ -1703,12 +2655,92 @@ function renderContextRingHtml() {
     tipParts.push("compacted");
   }
   const tip = esc(tipParts.join(" · "));
-  return `<span class="context-ring-wrap${tone}" aria-label="${tip}" data-tip="${tip}"><svg class="context-ring${tone}" viewBox="0 0 16 16" aria-hidden="true"><circle class="ctx-track" cx="8" cy="8" r="${r}"/><circle class="ctx-fill" cx="8" cy="8" r="${r}" stroke-dasharray="${circ.toFixed(2)}" stroke-dashoffset="${offset.toFixed(2)}"/></svg><span class="context-pct">${pct}%</span></span>`;
+  return `<span class="context-ring-wrap${tone}" role="button" tabindex="0" onclick="event.stopPropagation();toggleHeaderPopover('ctx')" aria-label="${tip}" data-tip="${tip}"><svg class="context-ring${tone}" viewBox="0 0 16 16" aria-hidden="true"><circle class="ctx-track" cx="8" cy="8" r="${r}"/><circle class="ctx-fill" cx="8" cy="8" r="${r}" stroke-dasharray="${circ.toFixed(2)}" stroke-dashoffset="${offset.toFixed(2)}"/></svg><span class="context-pct">${pct}%</span></span>`;
 }
 
 function updateContextRingDom() {
   const slot = document.getElementById("composer-ctx-slot");
   if (slot) slot.innerHTML = renderContextRingHtml();
+  if (state.header_popover === "ctx") renderHeaderPopover();
+}
+
+window.toggleHeaderPopover = (kind) => {
+  state.header_popover = state.header_popover === kind ? null : kind;
+  state.compact_error = null;
+  renderHeaderPopover();
+};
+
+window.closeHeaderPopover = () => {
+  if (!state.header_popover) return;
+  state.header_popover = null;
+  state.compact_error = null;
+  renderHeaderPopover();
+};
+
+function renderHeaderPopover() {
+  const host = document.getElementById("header-popover-host");
+  if (!host) return;
+  if (!state.header_popover) { host.innerHTML = ""; return; }
+  if (state.header_popover === "ctx") {
+    const stats = getActiveContextStats();
+    const max = Math.max(1, stats.max);
+    const pct = Math.min(100, Math.round((stats.used / max) * 100));
+    const tone = pct >= 95 ? "crit" : (pct >= 80 ? "warn" : "");
+    const activeThread = state.active_thread;
+    const tid = activeThread && activeThread.meta ? activeThread.meta.id : null;
+    const msgCount = activeThread && Array.isArray(activeThread.messages) ? activeThread.messages.length : 0;
+    const isRunning = !!(tid && state.running_threads && state.running_threads[tid]);
+    const isCompacting = !!(tid && state.compacting_thread_id === tid);
+    const keepTail = msgCount > 2 ? 2 : 0;
+    const targetUpto = Math.max(0, msgCount - keepTail);
+    const prevUpto = activeThread && activeThread.meta ? Number(activeThread.meta.compact_upto) || 0 : 0;
+    const alreadyCompacted = msgCount > 0 && targetUpto <= prevUpto && !!(activeThread?.meta?.compact_summary);
+    const canCompact = !!tid && msgCount > 0 && !isRunning && !isCompacting && !alreadyCompacted;
+    const btnLabel = isCompacting ? "Compacting…" : (alreadyCompacted ? "Compacted" : "Compact now");
+    host.innerHTML = `<div class="hdr-pop" id="hdr-pop-box" onclick="event.stopPropagation()">
+      <div class="hdr-pop-head">
+        <span class="hdr-pop-title">Context Window</span>
+      </div>
+      <div class="ctx-bar-wrap">
+        <div class="ctx-bar-fill ${tone}" style="width:${pct}%"></div>
+        <span class="ctx-bar-tick" title="Auto-compact threshold (85%)"></span>
+      </div>
+      <div class="hdr-pop-row"><span>${stats.estimated ? "~" : ""}${stats.used.toLocaleString()} / ${max.toLocaleString()}</span><strong>${pct}%</strong></div>
+      <div class="hdr-pop-note">Autocompacts at 85%</div>
+      ${state.compact_error ? `<div class="hdr-pop-err">${esc(state.compact_error)}</div>` : ""}
+      <div class="hdr-pop-actions">
+        <button class="hdr-pop-btn" ${canCompact ? "" : "disabled"} onclick="state.compact_error=null;post('compact_thread',{thread_id:${tid ? `'${esc(tid)}'` : "null"}})">${btnLabel}</button>
+      </div>
+    </div>`;
+    return;
+  }
+  const activeProv = state.config.cloud?.active_provider || "openai";
+  const bal = state.provider_balance;
+  const msgs = (state.active_thread && state.active_thread.messages) || [];
+  let chatSum = 0, chatEst = false;
+  for (const m of msgs) {
+    if (m.cost_usd != null && Number(m.cost_usd) > 0) {
+      chatSum += Number(m.cost_usd);
+      if (m.cost_estimated !== false) chatEst = true;
+    }
+  }
+  const isLive = activeProv === "openrouter" && !!bal;
+  host.innerHTML = `<div class="hdr-pop" id="hdr-pop-box" onclick="event.stopPropagation()">
+    <div class="hdr-pop-head">
+      <span class="hdr-pop-title">Usage &amp; Cost</span>
+      <span class="hdr-pop-badge ${isLive ? "live" : "est"}">${isLive ? "live" : "est"}</span>
+    </div>
+    ${isLive && bal.limit_remaining_usd != null ? `<div class="hdr-pop-row"><span>Balance left</span><strong>${esc(fmtUsd(bal.limit_remaining_usd))}${bal.limit_usd != null ? ` / ${esc(fmtUsd(bal.limit_usd))}` : ""}</strong></div>` : ""}
+    ${isLive && bal.usage_daily_usd != null ? `<div class="hdr-pop-row"><span>Today</span><strong>${esc(fmtUsd(bal.usage_daily_usd))}</strong></div>` : ""}
+    ${isLive && bal.usage_monthly_usd != null ? `<div class="hdr-pop-row"><span>This month</span><strong>${esc(fmtUsd(bal.usage_monthly_usd))}</strong></div>` : ""}
+    ${isLive && bal.usage_usd != null ? `<div class="hdr-pop-row"><span>Total used</span><strong>${esc(fmtUsd(bal.usage_usd))}</strong></div>` : ""}
+    ${chatSum > 0 ? `<div class="hdr-pop-row"><span>This chat</span><strong>${chatEst ? "~" : ""}${esc(fmtUsd(chatSum))}</strong></div>` : ""}
+    ${isLive && bal.limit_reset ? `<div class="hdr-pop-note">Limit resets ${esc(bal.limit_reset)}.</div>` : (!isLive ? `<div class="hdr-pop-note">Estimated from catalog token pricing. Connect OpenRouter for live account balance.</div>` : "")}
+    <div class="hdr-pop-actions">
+      ${activeProv === "openrouter" ? `<button class="hdr-pop-btn" onclick="post('refresh_balance')">Refresh</button>` : ""}
+      <button class="hdr-pop-btn" onclick="closeHeaderPopover();openModelModal()">Switch model</button>
+    </div>
+  </div>`;
 }
 
 function activeModelName() {
@@ -2015,15 +3047,26 @@ function render() {
     return;
   }
 
+  const th = state.active_thread;
+  const thId = th ? th.meta.id : null;
   const prevComp = document.getElementById("composer");
-  const prevDraft = prevComp ? prevComp.value : (state.composer_draft || "");
+  const sameThread = state.composer_draft_tid === thId;
+  let prevDraft = "";
+  if (sameThread) {
+    prevDraft = prevComp ? prevComp.value : (state.composer_draft || "");
+  } else {
+    if (prevComp && state.composer_draft_tid) {
+      setComposerDraft(state.composer_draft_tid, prevComp.value, { immediate: true });
+    }
+    prevDraft = (thId && state.drafts && state.drafts[thId]) ? state.drafts[thId] : "";
+    state.composer_draft = prevDraft;
+    state.composer_draft_tid = thId;
+  }
   const prevFocus = !!(prevComp && document.activeElement === prevComp);
-  const prevSelStart = prevComp ? prevComp.selectionStart : null;
-  const prevSelEnd = prevComp ? prevComp.selectionEnd : null;
+  const prevSelStart = prevFocus ? prevComp.selectionStart : null;
+  const prevSelEnd = prevFocus ? prevComp.selectionEnd : null;
   const prevSc = document.getElementById("chat-scroll");
   const prevScrollTop = prevSc ? prevSc.scrollTop : null;
-
-  const th = state.active_thread;
   const visibleThreads = state.show_all_threads ? state.threads : state.threads.slice(0, 12);
   const hiddenCount = Math.max(0, state.threads.length - visibleThreads.length);
   const isRunning = th && !!state.running_threads[th.meta.id];
@@ -2031,9 +3074,7 @@ function render() {
   for (const f of (state.folders || [])) folderById[f.id] = f;
   const activeFolder = th && th.meta.folder_id ? (folderById[th.meta.folder_id] || null) : null;
   const inMinkCodeFolder = !!(activeFolder && activeFolder.is_mink_repo);
-  const folderCappedRo = false;
-  const rawLevel = (th && th.meta.trust_level) || state.config.default_trust_level || "approve_for_me";
-  const effectiveLevel = folderCappedRo ? "read_only" : rawLevel;
+  const effectiveLevel = (th && th.meta.trust_level) || state.config.default_trust_level || "approve_for_me";
   const activeTrust = trustInfo(effectiveLevel);
 
   let mainBody = "";
@@ -2081,10 +3122,22 @@ function render() {
           <span class="context-ring-slot" id="composer-ctx-slot">${renderContextRingHtml()}</span>
         </div>
       </div>
-      <div class="chat-body">
-        <div class="dot-rail" id="dot-rail">${dotsHtml}</div>
-        <div class="scroll-area" id="chat-scroll">
-          <div class="col">
+      <div class="chat-body" id="chat-drop-zone">
+        ${state.drag_active ? `<div class="drop-overlay"><div>Drop files or images to attach</div><div class="drop-overlay-sub">Images save to ~/mink/media</div></div>` : ""}
+        ${msgs.length > 0 || activeTurnView() ? `<div class="dot-rail" id="dot-rail">${dotsHtml}</div>` : ""}
+        <div class="scroll-area" id="chat-scroll" style="${msgs.length === 0 && !activeTurnView() ? "display:flex;flex-direction:column;" : ""}">
+          ${msgs.length === 0 && !activeTurnView() ? `
+            <div class="empty-state">
+              <div class="empty-icon">${ICON_ROBOT}</div>
+              <div class="empty-title">${activeFolder ? esc(activeFolder.name) : "Ready when you are"}</div>
+              <div class="empty-sub"><span>${esc(activeModelName())}</span><span>·</span><span>${esc(activeTrust.label)}</span></div>
+              <div class="empty-hints">
+                <button class="empty-hint" onclick="prefillComposer('Summarize this folder and key entry points')">Summarize folder</button>
+                <button class="empty-hint" onclick="prefillComposer('Review recent changes for bugs and edge cases')">Review changes</button>
+                <button class="empty-hint" onclick="openPalette()">Commands <span class="kbd-hint">⌘K</span></button>
+              </div>
+            </div>
+          ` : `<div class="col">`}
             ${msgs.map((m, idx) => {
               const answer = m.role === "assistant" ? splitThinking(m.content).answer : m.content;
               const msgKey = `${th ? th.meta.id : "t"}-${idx}`;
@@ -2094,17 +3147,18 @@ function render() {
               }
               return `
               <div class="msg assistant${enterCls}" id="msg-${idx}">
-                ${renderSavedTrace(m, msgKey)}
-                ${renderSavedTodosHtml(m, msgKey)}
+                ${renderSavedTrace(m, msgKey, idx)}
+                ${renderSavedTodosHtml(m, msgKey, idx)}
                 ${answer ? `<div class="msg-body">${renderMarkdown(answer)}</div>` : ""}
                 ${renderMediaTiles(m.media || [], 0)}
                 ${answer || (m.media && m.media.length) ? `
                   <div class="msg-actions">
-                    <button class="msg-act-btn" onclick="copyMsg(${idx})">Copy</button>
-                    <button class="msg-act-btn" onclick="post('fork_thread')">Fork</button>
+                    <button class="msg-act-btn" onclick="copyMsg(${idx}, this)">Copy</button>
+                    <button class="msg-act-btn" title="Fork a new thread from this message" onclick="post('fork_thread',{up_to_index:${idx}})">Fork</button>
                     <span>${relAge(m.timestamp)}</span>
-                    ${renderMsgCostHtml(m)}
+                    ${renderMsgCostHtml(m, msgKey)}
                   </div>
+                  ${renderMsgCostStackHtml(m, msgKey)}
                 ` : ""}
               </div>`;
             }).join("")}
@@ -2115,55 +3169,64 @@ function render() {
               return `
             <div class="msg assistant${streamEnterCls}" id="streaming-msg" style="${activeTv ? "" : "display:none;"}">
               <div class="turn-trace" id="streaming-trace">${liveTrace}</div>
+              <div id="streaming-todos">${renderTodoDockHtml(activeTv)}</div>
               <div class="msg-body" id="streaming-body">${activeTv && activeTv.response_text ? renderMarkdown(activeTv.response_text) : ""}</div>
               <div id="streaming-media">${activeTv ? renderMediaTiles(activeTv.media || [], countPendingImages(activeTv)) : ""}</div>
               <div id="streaming-error">${activeTv && activeTv.error ? renderErrorCardHtml(activeTv.error) : ""}</div>
             </div>`;
             })()}
-            ${state.pending_approvals.filter(ap => !ap.thread_id || !th || ap.thread_id === th.meta.id).map((ap) => `
+            ${state.pending_approvals.filter(ap => !ap.thread_id || !th || ap.thread_id === th.meta.id).map((ap, apIdx) => `
               <div class="approval-chip">
                 <span>${esc(ap.summary)}</span>
                 <div class="chip-actions">
-                  <button class="btn btn-primary" onclick="replyApproval('${esc(ap.call_id)}','allow_once')">Allow</button>
-                  <button class="btn" onclick="replyApproval('${esc(ap.call_id)}','allow_for_thread')">Allow thread</button>
-                  <button class="btn btn-danger" onclick="replyApproval('${esc(ap.call_id)}','deny')">Deny</button>
+                  <button class="btn btn-primary" onclick="replyApproval('${esc(ap.call_id)}','allow_once')">Allow${apIdx === 0 ? `<span class="chip-kbd">Y</span>` : ""}</button>
+                  <button class="btn" onclick="replyApproval('${esc(ap.call_id)}','allow_for_thread')">Allow thread${apIdx === 0 ? `<span class="chip-kbd">T</span>` : ""}</button>
+                  <button class="btn btn-danger" onclick="replyApproval('${esc(ap.call_id)}','deny')">Deny${apIdx === 0 ? `<span class="chip-kbd">N</span>` : ""}</button>
                 </div>
               </div>
             `).join("")}
-          </div>
+          ${msgs.length === 0 && !activeTurnView() ? "" : `</div>`}
         </div>
       </div>
       <div class="composer-wrap">
         <div class="queue-bar" id="queue-bar">${th ? renderQueueBarHtml(th.meta.id) : ""}</div>
-        <div id="todo-dock-slot">${renderTodoDockHtml(activeTurnView())}</div>
         <div class="composer-card">
           <div class="slash-menu hidden" id="slash-menu"></div>
-          ${state.ref_image ? `
-            <div class="ref-chip">
-              <img class="ref-chip-thumb" src="${mediaUrl(state.ref_image.path)}" alt="ref" />
-              <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">Ref: ${esc(state.ref_image.prompt || state.ref_image.path)}</span>
-              <button class="ref-chip-rm" onclick="clearRefImage()" title="Remove reference">&times;</button>
+          ${(state.ref_image || (state.attachments && state.attachments.length > 0)) ? `
+            <div class="attach-strip">
+              ${state.ref_image ? `
+                <div class="attach-chip">
+                  <img class="attach-chip-thumb" src="${mediaUrl(state.ref_image.path)}" alt="ref" />
+                  <span class="attach-chip-name">Ref: ${esc(state.ref_image.prompt || state.ref_image.path)}</span>
+                  <button class="attach-chip-rm" onclick="clearRefImage()" title="Remove reference">&times;</button>
+                </div>
+              ` : ""}
+              ${(state.attachments || []).map((att, ai) => `
+                <div class="attach-chip" title="${esc(att.path || att.name)}">
+                  ${att.is_image
+                    ? `<img class="attach-chip-thumb" src="${mediaUrl(att.path)}" alt="" />`
+                    : `<span class="attach-chip-ico">${ICON_FILE}</span>`}
+                  <span class="attach-chip-name">${esc(att.name || att.path)}</span>
+                  <button class="attach-chip-rm" onclick="removeAttachment(${ai})" title="Remove attachment">&times;</button>
+                </div>
+              `).join("")}
             </div>
           ` : ""}
           <textarea class="composer" id="composer" placeholder="${activeFolder ? `Message in ${esc(activeFolder.name)}...` : "Message Mink..."}" rows="1"></textarea>
           <div class="composer-bar">
             <div class="bar-left">
+              <button class="bar-add-btn" id="btn-attach" title="Attach files or images">+</button>
               <button class="bar-btn" id="btn-model-sel">${esc(activeModelName())}${CHEVRON_DOWN}</button>
-              <button class="bar-btn" id="btn-trust-sel" title="${folderCappedRo ? "Capped to Read-only by folder" : "Access policy"}">${activeTrust.icon}<span>${activeTrust.label}</span>${CHEVRON_DOWN}</button>
+              <button class="bar-btn" id="btn-trust-sel" title="Access policy">${activeTrust.icon}<span>${activeTrust.label}</span>${CHEVRON_DOWN}</button>
               ${state.trust_menu_open ? `
                 <div class="trust-menu" id="trust-menu">
                   ${TRUST_LEVELS.map(lvl => {
                     const isAct = lvl.id === effectiveLevel;
-                    const disabled = folderCappedRo && lvl.id !== "read_only";
-                    return `<button class="trust-opt ${isAct ? "active" : ""} ${disabled ? "disabled" : ""}" onclick="${disabled ? "" : `setTrustLevel('${lvl.id}')`}">
-                      <span style="margin-top:2px;color:var(--text-muted);">${lvl.icon}</span>
-                      <div>
-                        <div class="trust-opt-title">${lvl.label}${isAct ? ' <span style="color:var(--accent);font-size:11px;">✓</span>' : ""}</div>
-                        <div class="trust-opt-desc">${lvl.desc}</div>
-                      </div>
+                    return `<button class="trust-opt ${isAct ? "active" : ""}" onclick="setTrustLevel('${lvl.id}')">
+                      <span style="display:flex;color:var(--text-muted);">${lvl.icon}</span>
+                      <div class="trust-opt-title"><span>${lvl.label}</span>${isAct ? '<span style="color:var(--accent);font-size:11px;">✓</span>' : ""}</div>
                     </button>`;
                   }).join("")}
-                  ${folderCappedRo ? `<div style="font-size:11px;color:var(--text-dim);padding:4px 10px;">Capped by Read-Only folder</div>` : ""}
                 </div>
               ` : ""}
             </div>
@@ -2200,9 +3263,12 @@ function render() {
               const active = state.main_view === "chat" && th && th.meta.id === t.id;
               const run = !!state.running_threads[t.id];
               const f = t.folder_id ? folderById[t.folder_id] : null;
-              return `<div class="th-item ${active ? "active" : ""}" onclick="selectThread('${esc(t.id)}')">
-                <span class="th-title">${esc(t.title)}</span>
-                ${run ? '<span class="dot-running"></span>' : (f ? `<span class="th-tag">${esc(f.name)}</span>` : "")}
+              const isRen = state.renaming_thread_id === t.id;
+              return `<div class="th-item ${active ? "active" : ""}" onclick="${isRen ? "" : `selectThread('${esc(t.id)}')`}" ondblclick="event.stopPropagation();startRenameThread('${esc(t.id)}')" oncontextmenu="openThreadCtxMenu(event,'${esc(t.id)}')">
+                ${isRen
+                  ? `<input class="th-rename-input" id="th-rename-inp" value="${esc(t.title)}" onclick="event.stopPropagation()" />`
+                  : `<span class="th-title">${esc(t.title)}</span>`}
+                ${!isRen && run ? '<span class="dot-running"></span>' : (!isRen && f ? `<span class="th-tag">${esc(f.name)}</span>` : "")}
               </div>`;
             }).join("")}
             ${hiddenCount > 0 ? `<button class="show-more" id="btn-show-more">Show ${hiddenCount} more</button>` : ""}
@@ -2279,6 +3345,26 @@ function render() {
   const more = document.getElementById("btn-show-more");
   if (more) more.onclick = () => { state.show_all_threads = true; render(); };
 
+  const renInp = document.getElementById("th-rename-inp");
+  if (renInp) {
+    const renId = state.renaming_thread_id;
+    let done = false;
+    const commit = () => {
+      if (done) return; done = true;
+      const val = renInp.value.trim();
+      state.renaming_thread_id = null;
+      if (val) post("rename_thread", { id: renId, title: val });
+      else render();
+    };
+    renInp.focus();
+    renInp.select();
+    renInp.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") { e.preventDefault(); commit(); }
+      else if (e.key === "Escape") { e.preventDefault(); done = true; state.renaming_thread_id = null; render(); }
+    });
+    renInp.addEventListener("blur", commit);
+  }
+
   if (state.main_view === "settings") {
     document.getElementById("btn-save-agents").onclick = () => {
       state.agents_text = document.getElementById("agents-editor").value;
@@ -2302,13 +3388,19 @@ function render() {
     const qBtn = document.getElementById("btn-queue-send");
     const submit = () => {
       const txt = comp.value.trim();
-      if (!txt) return;
-      const sendText = state.ref_image
-        ? `[Reference image: ${state.ref_image.path}]\n${txt}`
-        : txt;
+      const atts = state.attachments || [];
+      if (!txt && atts.length === 0) return;
+      const lines = [];
+      if (state.ref_image) lines.push(`[Reference image: ${state.ref_image.path}]`);
+      for (const a of atts) {
+        lines.push(a.is_image ? `[Attached image: ${a.path}]` : `[Attached file: ${a.path}]`);
+      }
+      if (txt) lines.push(txt);
+      const sendText = lines.join("\n");
       state.ref_image = null;
+      state.attachments = [];
       comp.value = "";
-      state.composer_draft = "";
+      setComposerDraft(thId, "", { immediate: true });
       if (qBtn) qBtn.disabled = true;
       comp.style.height = "auto";
       slash.classList.add("hidden");
@@ -2317,8 +3409,8 @@ function render() {
       post("send_message", { text: sendText });
     };
     comp.addEventListener("input", () => {
-      state.composer_draft = comp.value;
-      if (qBtn) qBtn.disabled = !comp.value.trim();
+      setComposerDraft(thId, comp.value);
+      if (qBtn) qBtn.disabled = !comp.value.trim() && (state.attachments || []).length === 0;
       comp.style.height = "auto";
       comp.style.height = Math.min(180, comp.scrollHeight) + "px";
       if (comp.value.startsWith("/") && state.skills.length > 0) {
@@ -2332,8 +3424,44 @@ function render() {
     });
     comp.addEventListener("keydown", (e) => {
       if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); submit(); }
-      else if (e.key === "Escape") post("stop_generation");
+      else if (e.key === "Escape") {
+        if (state.header_popover) closeHeaderPopover();
+        else if (state.ctx_menu) closeThreadCtxMenu();
+        else if (isRunning) post("stop_generation");
+      }
     });
+    comp.addEventListener("paste", (e) => {
+      handleClipboardFiles(e.clipboardData);
+    });
+    const attachBtn = document.getElementById("btn-attach");
+    if (attachBtn) attachBtn.onclick = (e) => { e.stopPropagation(); post("pick_attachment"); };
+    const dropZone = document.getElementById("chat-drop-zone");
+    if (dropZone) {
+      let dragDepth = 0;
+      dropZone.addEventListener("dragenter", (e) => {
+        if (!e.dataTransfer || !Array.from(e.dataTransfer.types || []).includes("Files")) return;
+        e.preventDefault();
+        dragDepth++;
+        if (!state.drag_active) { state.drag_active = true; updateDropOverlayDom(); }
+      });
+      dropZone.addEventListener("dragover", (e) => {
+        if (!e.dataTransfer || !Array.from(e.dataTransfer.types || []).includes("Files")) return;
+        e.preventDefault();
+      });
+      dropZone.addEventListener("dragleave", () => {
+        dragDepth = Math.max(0, dragDepth - 1);
+        if (dragDepth === 0 && state.drag_active) { state.drag_active = false; updateDropOverlayDom(); }
+      });
+      dropZone.addEventListener("drop", (e) => {
+        e.preventDefault();
+        dragDepth = 0;
+        state.drag_active = false;
+        updateDropOverlayDom();
+        if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+          saveFileList(e.dataTransfer.files);
+        }
+      });
+    }
     document.getElementById("btn-send").onclick = () => {
       if (isRunning) post("stop_generation"); else submit();
     };
@@ -2365,13 +3493,17 @@ function render() {
         railRaf = 0;
         syncRailDots();
       });
-    });
+    }, { passive: true });
     syncRailDots();
   }
   if (state.model_modal_open) renderModelModal();
 }
 
 window.selectThread = (id) => {
+  const comp = document.getElementById("composer");
+  if (comp && state.composer_draft_tid) {
+    setComposerDraft(state.composer_draft_tid, comp.value, { immediate: true });
+  }
   state.main_view = "chat";
   state.focus_composer = true;
   state.auto_scroll = true;
@@ -2426,18 +3558,21 @@ window.scrollToMsg = (idx) => {
   if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
 };
 
-window.copyMsg = (idx) => {
+window.copyMsg = (idx, btn) => {
   const m = state.active_thread && state.active_thread.messages[idx];
   if (m) {
     const txt = m.role === "assistant" ? (splitThinking(m.content).answer || m.content || "") : (m.content || "");
     navigator.clipboard.writeText(txt);
+    flashCopied(btn, "Copy");
   }
 };
 
 window.pickSkill = (name) => {
   const comp = document.getElementById("composer");
   if (comp) {
+    const tid = state.active_thread && state.active_thread.meta.id;
     comp.value = `/${name} `;
+    setComposerDraft(tid, comp.value, { immediate: true });
     document.getElementById("slash-menu").classList.add("hidden");
     comp.focus();
   }
@@ -2476,7 +3611,7 @@ window.popQueuedToComposer = (tid, idx) => {
   if (comp) {
     const existing = comp.value || "";
     const next = existing.trim() ? `${existing.replace(/\s+$/, "")}\n${txt}` : txt;
-    state.composer_draft = next;
+    setComposerDraft(tid, next, { immediate: true });
     state.focus_composer = true;
     comp.value = next;
     const qBtn = document.getElementById("btn-queue-send");
@@ -2501,31 +3636,176 @@ document.addEventListener("dblclick", (e) => {
   }
 });
 
+function paletteActions() {
+  const acts = [
+    { id: "new_chat", section: "Actions", title: "New chat", meta: "⌘N", run: () => { state.main_view = "chat"; state.focus_composer = true; post("new_thread", { folder_id: null }); } },
+    { id: "attach", section: "Actions", title: "Attach file or image…", meta: "+", run: () => post("pick_attachment") },
+    { id: "switch_model", section: "Actions", title: "Switch model…", meta: activeModelName(), run: () => openModelModal() },
+    { id: "cycle_policy", section: "Actions", title: "Cycle access policy", meta: "", run: () => {
+      const order = ["read_only", "approve_for_me", "full_access"];
+      const cur = (state.active_thread && state.active_thread.meta.trust_level) || state.config.default_trust_level || "approve_for_me";
+      const next = order[(order.indexOf(cur) + 1) % order.length];
+      post("set_trust_level", { level: next });
+    }},
+    { id: "fork", section: "Actions", title: "Fork current thread", meta: "", run: () => post("fork_thread", { up_to_index: null }) },
+    { id: "add_folder", section: "Actions", title: "Add folder…", meta: "", run: () => post("add_folder") },
+    { id: "agents", section: "Actions", title: "Open AGENTS.md", meta: "", run: () => post("open_agents_editor") },
+    { id: "vault", section: "Actions", title: "Reveal ~/mink in Finder", meta: "", run: () => post("open_vault_finder") },
+    { id: "settings", section: "Actions", title: "Settings", meta: "", run: () => { state.main_view = "settings"; render(); } },
+  ];
+  const th = state.active_thread;
+  const activeFolder = th && th.meta.folder_id ? (state.folders || []).find(f => f.id === th.meta.folder_id) : null;
+  if (activeFolder && activeFolder.is_mink_repo) {
+    acts.push({ id: "restart", section: "Actions", title: "Rebuild & restart Mink", meta: "", run: () => post("rebuild_and_restart") });
+  }
+  return acts;
+}
+
+function renderPaletteList() {
+  const box = document.getElementById("palette-hits");
+  if (!box) return;
+  const q = (state.palette_query || "").trim().toLowerCase();
+  const actions = paletteActions().filter(a => !q || a.title.toLowerCase().includes(q) || a.id.includes(q));
+  const hits = (state.palette_vault_hits || []).map(h => ({
+    section: "Vault",
+    title: h.title,
+    meta: h.rel_path,
+    run: () => window.pickHit(h.kind, h.rel_path, h.title),
+  }));
+  const items = [...actions, ...hits];
+  state.palette_items = items;
+  if (state.palette_idx >= items.length) state.palette_idx = Math.max(0, items.length - 1);
+
+  let html = "";
+  let lastSec = "";
+  items.forEach((it, idx) => {
+    if (it.section !== lastSec) {
+      lastSec = it.section;
+      html += `<div class="pal-section">${esc(it.section)}</div>`;
+    }
+    html += `<div class="pal-hit ${idx === state.palette_idx ? "selected" : ""}" onclick="runPaletteItem(${idx})">
+      <span>${esc(it.title)}</span>
+      ${it.meta ? `<span class="pal-hit-meta">${esc(it.meta)}</span>` : ""}
+    </div>`;
+  });
+  box.innerHTML = html || `<div style="padding:12px 10px;font-size:13px;color:var(--text-dim);">No matching commands or vault hits</div>`;
+}
+
+window.runPaletteItem = (idx) => {
+  const it = (state.palette_items || [])[idx];
+  document.getElementById("palette-overlay").classList.add("hidden");
+  if (it && typeof it.run === "function") it.run();
+};
+
 function openPalette() {
   const ov = document.getElementById("palette-overlay");
   ov.classList.remove("hidden");
   const inp = document.getElementById("palette-input");
   inp.value = "";
+  state.palette_query = "";
+  state.palette_idx = 0;
+  state.palette_vault_hits = [];
+  renderPaletteList();
   inp.focus();
   post("search_palette", { query: "" });
 }
 
 document.getElementById("palette-input").addEventListener("input", (e) => {
+  state.palette_query = e.target.value;
+  state.palette_idx = 0;
+  renderPaletteList();
   post("search_palette", { query: e.target.value });
 });
 
+document.getElementById("palette-input").addEventListener("keydown", (e) => {
+  const items = state.palette_items || [];
+  if (e.key === "ArrowDown") {
+    e.preventDefault();
+    if (items.length > 0) { state.palette_idx = (state.palette_idx + 1) % items.length; renderPaletteList(); }
+  } else if (e.key === "ArrowUp") {
+    e.preventDefault();
+    if (items.length > 0) { state.palette_idx = (state.palette_idx - 1 + items.length) % items.length; renderPaletteList(); }
+  } else if (e.key === "Enter") {
+    e.preventDefault();
+    if (items.length > 0) window.runPaletteItem(state.palette_idx);
+  }
+});
+
 window.addEventListener("keydown", (e) => {
-  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { e.preventDefault(); openPalette(); }
-  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "n") { e.preventDefault(); post("new_thread"); }
+  const lower = (e.key || "").toLowerCase();
+  const mod = e.metaKey || e.ctrlKey;
+  if (mod && lower === "k") { e.preventDefault(); openPalette(); return; }
+  if (mod && lower === "n") { e.preventDefault(); post("new_thread", { folder_id: null }); return; }
+  if (mod && e.key === ".") { e.preventDefault(); post("stop_generation"); return; }
+  if (mod && e.shiftKey && lower === "c") {
+    const msgs = (state.active_thread && state.active_thread.messages) || [];
+    for (let i = msgs.length - 1; i >= 0; i--) {
+      if (msgs[i].role === "assistant") {
+        e.preventDefault();
+        const txt = splitThinking(msgs[i].content).answer || msgs[i].content || "";
+        navigator.clipboard.writeText(txt);
+        return;
+      }
+    }
+  }
+  // Support Ctrl+V on macOS for clipboard image/text paste as well as Cmd+V.
+  if (e.ctrlKey && !e.metaKey && lower === "v") {
+    const active = document.activeElement;
+    if (active && (active.id === "composer" || active === document.body)) {
+      if (typeof navigator !== "undefined" && navigator.clipboard && navigator.clipboard.read) {
+        navigator.clipboard.read().then(async (items) => {
+          let handledImg = false;
+          for (const item of items) {
+            const imgType = item.types.find(t => t.startsWith("image/"));
+            if (imgType) {
+              const blob = await item.getType(imgType);
+              const f = new File([blob], "pasted-image." + (imgType.split("/")[1] || "png"), { type: imgType });
+              saveFileList([f]);
+              handledImg = true;
+            }
+          }
+          if (!handledImg && active.id === "composer" && navigator.clipboard.readText) {
+            const txt = await navigator.clipboard.readText();
+            if (txt) {
+              const s = active.selectionStart ?? active.value.length;
+              const en = active.selectionEnd ?? active.value.length;
+              active.value = active.value.slice(0, s) + txt + active.value.slice(en);
+              active.selectionStart = active.selectionEnd = s + txt.length;
+              active.dispatchEvent(new Event("input"));
+            }
+          }
+        }).catch(() => {});
+      }
+    }
+  }
   if (e.key === "Escape") {
     document.getElementById("palette-overlay").classList.add("hidden");
+    closeHeaderPopover();
+    closeThreadCtxMenu();
     closeModelModal();
     closeLightbox();
+    return;
   }
   const lb = document.getElementById("lightbox-overlay");
   if (lb && !lb.classList.contains("hidden")) {
-    if (e.key === "ArrowLeft") { e.preventDefault(); stepLightbox(-1); }
-    if (e.key === "ArrowRight") { e.preventDefault(); stepLightbox(1); }
+    if (e.key === "ArrowLeft") { e.preventDefault(); stepLightbox(-1); return; }
+    if (e.key === "ArrowRight") { e.preventDefault(); stepLightbox(1); return; }
+  }
+  // Keyboard-first approvals when composer is empty or unfocused
+  const palOpen = !document.getElementById("palette-overlay").classList.contains("hidden");
+  const modalOpen = state.model_modal_open || (lb && !lb.classList.contains("hidden"));
+  if (!palOpen && !modalOpen && !state.renaming_thread_id && state.pending_approvals.length > 0) {
+    const ae = document.activeElement;
+    const typing = ae && (ae.tagName === "TEXTAREA" || ae.tagName === "INPUT") && String(ae.value || "").length > 0;
+    if (!typing && !mod && !e.altKey) {
+      const thId = state.active_thread && state.active_thread.meta.id;
+      const ap = state.pending_approvals.find(a => !a.thread_id || !thId || a.thread_id === thId);
+      if (ap) {
+        if (lower === "y") { e.preventDefault(); window.replyApproval(ap.call_id, "allow_once"); }
+        else if (lower === "t") { e.preventDefault(); window.replyApproval(ap.call_id, "allow_for_thread"); }
+        else if (lower === "n") { e.preventDefault(); window.replyApproval(ap.call_id, "deny"); }
+      }
+    }
   }
 });
 
@@ -2534,16 +3814,24 @@ function mediaUrl(path) {
   return "mink-media://localhost/" + encodeURIComponent(rel);
 }
 
+function isHtmlArtifact(item) {
+  return Boolean(item && (item.mime === "text/html" || /\.html?$/i.test(item.path || "")));
+}
+
 function countPendingImages(tv) {
-  let n = 0;
+  let images = 0;
+  let html = 0;
   for (const step of (tv && tv.steps) || []) {
     if (step.kind === "tool_group") {
       for (const c of step.calls || []) {
-        if (c.name === "generate_image" && c.output == null) n++;
+        if (c.output == null) {
+          if (c.name === "generate_image") images++;
+          else if (c.name === "render_html") html++;
+        }
       }
     }
   }
-  return n;
+  return { images, html };
 }
 
 function collectThreadMedia() {
@@ -2565,19 +3853,31 @@ function collectThreadMedia() {
   return out;
 }
 
-function renderMediaTiles(items, pendingCount) {
+function renderMediaTiles(items, pending) {
   const list = items || [];
-  const pend = pendingCount || 0;
-  if (!list.length && !pend) return "";
+  const pendImg = typeof pending === "number" ? pending : ((pending && pending.images) || 0);
+  const pendHtml = typeof pending === "number" ? 0 : ((pending && pending.html) || 0);
+  if (!list.length && !pendImg && !pendHtml) return "";
   let html = '<div class="media-grid">';
   for (const item of list) {
-    html += `<div class="media-tile" onclick="openLightboxById('${esc(item.id)}')">
-      <img src="${mediaUrl(item.path)}" alt="${esc(item.prompt || "")}" loading="lazy" />
-      <div class="media-tile-cap">${esc(item.prompt || "")}</div>
-    </div>`;
+    if (isHtmlArtifact(item)) {
+      html += `<div class="media-tile html-tile" onclick="openLightboxById('${esc(item.id)}')">
+        <iframe class="media-tile-frame" sandbox="allow-scripts" src="${mediaUrl(item.path)}" loading="lazy" tabindex="-1" title="${esc(item.prompt || "HTML Artifact")}"></iframe>
+        <div class="media-tile-badge">HTML</div>
+        <div class="media-tile-cap">${esc(item.prompt || "HTML Artifact")}</div>
+      </div>`;
+    } else {
+      html += `<div class="media-tile" onclick="openLightboxById('${esc(item.id)}')">
+        <img src="${mediaUrl(item.path)}" alt="${esc(item.prompt || "")}" loading="lazy" />
+        <div class="media-tile-cap">${esc(item.prompt || "")}</div>
+      </div>`;
+    }
   }
-  for (let i = 0; i < pend; i++) {
+  for (let i = 0; i < pendImg; i++) {
     html += `<div class="media-tile loading">Generating image…</div>`;
+  }
+  for (let i = 0; i < pendHtml; i++) {
+    html += `<div class="media-tile html-tile loading">Rendering HTML…</div>`;
   }
   html += "</div>";
   return html;
@@ -2598,7 +3898,30 @@ function renderLightbox() {
   const items = state.lightbox_items || [];
   const cur = items[state.lightbox_index];
   if (!cur) { ov.classList.add("hidden"); return; }
-  document.getElementById("lb-img").src = mediaUrl(cur.path);
+  const img = document.getElementById("lb-img");
+  const frame = document.getElementById("lb-frame");
+  const copyBtn = document.getElementById("lb-copy-btn");
+  const openBtn = document.getElementById("lb-open-btn");
+  const refBtn = document.getElementById("lb-ref-btn");
+  if (isHtmlArtifact(cur)) {
+    img.classList.add("hidden");
+    img.src = "";
+    frame.classList.remove("hidden");
+    frame.style.width = cur.width ? `min(${Number(cur.width)}px, 88vw)` : "";
+    frame.style.height = cur.height ? `min(${Number(cur.height)}px, 74vh)` : "";
+    frame.src = mediaUrl(cur.path);
+    if (copyBtn) copyBtn.textContent = "Copy HTML";
+    if (openBtn) openBtn.classList.remove("hidden");
+    if (refBtn) refBtn.classList.add("hidden");
+  } else {
+    frame.classList.add("hidden");
+    frame.src = "about:blank";
+    img.classList.remove("hidden");
+    img.src = mediaUrl(cur.path);
+    if (copyBtn) copyBtn.textContent = "Copy";
+    if (openBtn) openBtn.classList.add("hidden");
+    if (refBtn) refBtn.classList.remove("hidden");
+  }
   document.getElementById("lb-prompt").textContent = cur.prompt || cur.path;
   document.getElementById("lb-prev").style.display = items.length > 1 ? "" : "none";
   document.getElementById("lb-next").style.display = items.length > 1 ? "" : "none";
@@ -2608,6 +3931,8 @@ function renderLightbox() {
 function closeLightbox() {
   const ov = document.getElementById("lightbox-overlay");
   if (ov) ov.classList.add("hidden");
+  const frame = document.getElementById("lb-frame");
+  if (frame) frame.src = "about:blank";
 }
 
 function stepLightbox(delta) {
@@ -2627,6 +3952,11 @@ function saveLightboxImage() {
   if (cur) post("save_image_as", { path: cur.path });
 }
 
+function openLightboxInBrowser() {
+  const cur = (state.lightbox_items || [])[state.lightbox_index];
+  if (cur) post("open_media_in_browser", { path: cur.path });
+}
+
 function useLightboxAsReference() {
   const cur = (state.lightbox_items || [])[state.lightbox_index];
   if (!cur) return;
@@ -2642,20 +3972,31 @@ function clearRefImage() {
 }
 
 function todoIconHtml(status) {
-  if (status === "done") return '<span class="todo-ico" style="color:#4ade80;">&#10003;</span>';
-  if (status === "in_progress") return '<span class="todo-ico"><span class="todo-dot-pulse"></span></span>';
-  if (status === "skipped") return '<span class="todo-ico" style="color:var(--text-muted);">&ndash;</span>';
-  if (status === "failed") return '<span class="todo-ico" style="color:#f87171;">&times;</span>';
-  return '<span class="todo-ico" style="color:var(--text-muted);">&#9675;</span>';
+  if (status === "done") {
+    return '<span class="todo-ico" style="color:#46b55a;" aria-hidden="true"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3.5 8.5 6.5 11.5 12.5 4.5"/></svg></span>';
+  }
+  if (status === "in_progress") {
+    return '<span class="todo-ico" aria-hidden="true"><span class="todo-dot-active"></span></span>';
+  }
+  if (status === "skipped") {
+    return '<span class="todo-ico" style="color:#5f6b7d;" aria-hidden="true"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><line x1="4" y1="8" x2="12" y2="8"/></svg></span>';
+  }
+  if (status === "failed") {
+    return '<span class="todo-ico" style="color:#f85149;" aria-hidden="true"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="4" y1="4" x2="12" y2="12"/><line x1="12" y1="4" x2="4" y2="12"/></svg></span>';
+  }
+  return '<span class="todo-ico" aria-hidden="true"><span class="todo-dot-pending"></span></span>';
 }
 
-function renderTodoRowHtml(item, focus) {
+function renderTodoRowHtml(item, focus, countLabel) {
   const st = item.status || "pending";
   const showFocus = st === "in_progress" && focus;
   return `<div class="todo-row ${esc(st)}">
-    ${todoIconHtml(st)}
-    <div style="min-width:0;flex:1;">
-      <div>${esc(item.title || "")}</div>
+    <div class="todo-node-col">${todoIconHtml(st)}</div>
+    <div class="todo-row-body">
+      <div class="todo-row-line">
+        <div class="todo-row-title">${esc(item.title || "")}</div>
+        ${countLabel ? `<span class="todo-count">${esc(countLabel)}</span>` : ""}
+      </div>
       ${showFocus ? `<div class="todo-focus">${esc(focus)}</div>` : ""}
     </div>
   </div>`;
@@ -2666,58 +4007,63 @@ function renderTodoDockHtml(tv) {
   if (!todos.length) return "";
   const total = todos.length;
   const doneCount = todos.filter(t => t.status === "done" || t.status === "skipped").length;
-  const pct = Math.round((doneCount / total) * 100);
-  const active = todos.find(t => t.status === "in_progress") || todos.find(t => t.status === "failed");
   const focus = (tv && tv.focus) || "";
-  if (state.todo_collapsed) {
-    const label = active ? active.title : `All ${total} steps completed`;
-    const ico = active ? todoIconHtml(active.status) : todoIconHtml("done");
-    return `<div class="todo-dock">
-      <div class="todo-bar-track"><div class="todo-bar-fill" style="width:${pct}%"></div></div>
-      <div class="todo-collapsed" onclick="toggleTodoDock()" title="Expand progress">
-        <div class="todo-collapsed-left">${ico}<span class="todo-collapsed-title">${esc(label)}</span></div>
-        <span style="color:var(--text-muted);font-size:12px;flex-shrink:0;">${doneCount} / ${total} &#8963;</span>
-      </div>
-    </div>`;
-  }
+  const activeIdx = todos.findIndex(t => t.status === "in_progress");
+  let countIdx = activeIdx;
+  if (countIdx === -1) countIdx = todos.findIndex(t => t.status === "failed");
+  if (countIdx === -1) countIdx = 0;
+  const countLabel = activeIdx !== -1 ? `${activeIdx + 1} / ${total}` : `${doneCount} / ${total}`;
   return `<div class="todo-dock">
-    <div class="todo-bar-track"><div class="todo-bar-fill" style="width:${pct}%"></div></div>
-    <div class="todo-head" onclick="toggleTodoDock()" title="Collapse progress">
-      <div class="todo-head-left"><span>&#9776;</span><span>Progress</span></div>
-      <div class="todo-head-right"><span>${doneCount} / ${total}</span><span>&#8964;</span></div>
-    </div>
-    <div class="todo-list">${todos.map(t => renderTodoRowHtml(t, focus)).join("")}</div>
+    <div class="todo-rail">${todos.map((t, i) => renderTodoRowHtml(t, focus, i === countIdx ? countLabel : "")).join("")}</div>
   </div>`;
 }
 
-function toggleTodoDock() {
-  state.todo_collapsed = !state.todo_collapsed;
-  const slot = document.getElementById("todo-dock-slot");
-  if (slot) slot.innerHTML = renderTodoDockHtml(activeTurnView());
-}
-
-function renderSavedTodosHtml(m, key) {
+function renderSavedTodosHtml(m, key, msgIdx) {
   const todos = (m && m.todos) || [];
   if (!todos.length) return "";
   const total = todos.length;
   const doneCount = todos.filter(t => t.status === "done" || t.status === "skipped").length;
+  const hasFailed = todos.some(t => t.status === "failed");
   const expanded = !!state.expanded_saved_todos[key];
-  const allDone = doneCount === total;
-  const label = allDone ? `${total} steps completed` : `${doneCount} / ${total} steps`;
-  return `<div class="saved-todos ${expanded ? "expanded" : ""}">
+  const allDone = doneCount === total && !hasFailed;
+  const label = allDone ? `${total} steps completed` : `${doneCount}/${total} steps`;
+  const ico = todoIconHtml(hasFailed ? "failed" : (allDone ? "done" : "pending"));
+  const lazy = msgIdx != null;
+  const bodyHtml = (!lazy || expanded) ? `<div class="saved-todos-body">${todos.map(t => renderTodoRowHtml(t, "", "")).join("")}</div>` : "";
+  const idxAttr = lazy ? ` data-msg-idx="${msgIdx}"` : "";
+  return `<div class="saved-todos ${expanded ? "expanded" : ""}"${idxAttr}>
     <button type="button" class="saved-todos-btn" onclick="toggleSavedTodos('${esc(key)}', this)">
-      <span style="color:${allDone ? "#4ade80" : "#5b8cff"};">${allDone ? "&#10003;" : "&#9679;"}</span>
+      ${ico}
       <span>${esc(label)}</span>
-      <span>&#8964;</span>
+      <span class="saved-todos-caret"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 4 10 8 6 12"/></svg></span>
     </button>
-    <div class="saved-todos-body">${todos.map(t => renderTodoRowHtml(t, "")).join("")}</div>
+    <div class="disc-wrap"><div class="disc-inner">${bodyHtml}</div></div>
   </div>`;
 }
 
 function toggleSavedTodos(key, btn) {
-  state.expanded_saved_todos[key] = !state.expanded_saved_todos[key];
   const wrap = btn && btn.closest(".saved-todos");
-  if (wrap) wrap.classList.toggle("expanded", !!state.expanded_saved_todos[key]);
+  const willOpen = !state.expanded_saved_todos[key];
+  state.expanded_saved_todos[key] = willOpen;
+  if (!wrap) return;
+  const disc = wrap.querySelector(":scope > .disc-wrap");
+  const msgIdxAttr = wrap.getAttribute("data-msg-idx");
+  if (willOpen && disc && msgIdxAttr != null && msgIdxAttr !== "") {
+    const inner = disc.firstElementChild;
+    if (inner && !inner.firstElementChild) {
+      const msgs = (state.active_thread && state.active_thread.messages) || [];
+      const m = msgs[Number(msgIdxAttr)];
+      const todos = (m && m.todos) || [];
+      if (todos.length) {
+        inner.innerHTML = `<div class="saved-todos-body">${todos.map(t => renderTodoRowHtml(t, "", "")).join("")}</div>`;
+        void disc.offsetHeight;
+      }
+    }
+  }
+  wrap.classList.toggle("expanded", willOpen);
+  if (!willOpen && disc && msgIdxAttr != null && msgIdxAttr !== "") {
+    clearDiscWhenClosed(wrap, disc);
+  }
 }
 
 function updateStreamingDom() {
@@ -2764,12 +4110,11 @@ function updateStreamingDom() {
       mediaEl.innerHTML = renderMediaTiles(tv.media || [], countPendingImages(tv));
     }
   }
-  const todoSlot = document.getElementById("todo-dock-slot");
+  const todoSlot = document.getElementById("streaming-todos");
   if (todoSlot) {
     const todoKey = JSON.stringify({
       t: tv.todos || [],
       f: tv.focus || "",
-      c: !!state.todo_collapsed,
     });
     if (todoSlot.dataset.todoKey !== todoKey) {
       todoSlot.dataset.todoKey = todoKey;
@@ -2795,10 +4140,15 @@ setInterval(() => {
 
 window.__minkEvent = (ev) => {
   switch (ev.type) {
-    case "init":
+    case "init": {
+      const nextDrafts = ev.state && ev.state.drafts && typeof ev.state.drafts === "object"
+        ? ev.state.drafts
+        : (state.drafts || {});
       Object.assign(state, ev.state);
+      state.drafts = nextDrafts;
       render();
       break;
+    }
     case "models_discovered":
       state.local_choices = ev.local_choices || [];
       state.discovering_models = !!ev.discovering_models;
@@ -2839,9 +4189,25 @@ window.__minkEvent = (ev) => {
           if (ev.compaction_count > 0) {
             state.active_thread.meta.compaction_count = ev.compaction_count;
           }
+          if (ev.compact_upto != null) {
+            state.active_thread.meta.compact_upto = ev.compact_upto;
+            state.active_thread.meta.compact_summary = state.active_thread.meta.compact_summary || "compacted";
+          }
           updateContextRingDom();
         }
       }
+      break;
+    case "compact_started":
+      state.compacting_thread_id = ev.thread_id || null;
+      state.compact_error = null;
+      if (state.header_popover === "ctx") renderHeaderPopover();
+      break;
+    case "compact_finished":
+      if (!ev.thread_id || state.compacting_thread_id === ev.thread_id) {
+        state.compacting_thread_id = null;
+      }
+      state.compact_error = ev.error || null;
+      if (state.header_popover === "ctx") renderHeaderPopover();
       break;
     case "cloud_updated":
       if (ev.connected_providers) state.connected_providers = ev.connected_providers;
@@ -3019,12 +4385,24 @@ window.__minkEvent = (ev) => {
       render();
       break;
     case "palette_hits": {
-      const box = document.getElementById("palette-hits");
-      box.innerHTML = (ev.hits || []).map(h =>
-        `<div class="pal-hit" onclick="pickHit('${esc(h.kind)}','${esc(h.rel_path)}','${esc(h.title)}')">[${esc(h.rel_path)}] ${esc(h.title)}</div>`
-      ).join("");
+      state.palette_vault_hits = ev.hits || [];
+      renderPaletteList();
       break;
     }
+    case "threads_updated":
+      if (ev.threads) state.threads = ev.threads;
+      if (ev.active_meta && state.active_thread && state.active_thread.meta.id === ev.active_meta.id) {
+        state.active_thread.meta = ev.active_meta;
+      }
+      render();
+      break;
+    case "attachments_added":
+      if (Array.isArray(ev.items) && ev.items.length > 0) {
+        state.attachments = [...(state.attachments || []), ...ev.items];
+        state.focus_composer = true;
+        render();
+      }
+      break;
     case "vault_updated":
       if (ev.agents_text != null) state.agents_text = ev.agents_text;
       if (ev.threads) state.threads = ev.threads;
@@ -3155,7 +4533,7 @@ post("init");
   }, true);
 
   document.addEventListener("mousedown", () => hideTip(false), true);
-  document.addEventListener("scroll", () => hideTip(false), true);
+  document.addEventListener("scroll", () => hideTip(false), { capture: true, passive: true });
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") hideTip(false);
   }, true);

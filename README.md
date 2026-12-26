@@ -105,7 +105,7 @@ The workspace test suite covers unit tests across every crate plus `offline_pres
 | :--- | :---: | :---: | :---: |
 | **Read-only** | Allowed | Blocked / Ask | Ask |
 | **Approve for me** *(default)* | Allowed | Allowed | Ask |
-| **Full access** | Allowed | Allowed *(respects read-only folders)* | Allowed |
+| **Full access** | Allowed | Allowed | Allowed |
 
 Sensitive path access always requires explicit approval outside full access.
 

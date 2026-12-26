@@ -6,6 +6,7 @@ pub mod context;
 pub mod llama_local;
 pub mod oauth;
 pub mod openai;
+pub mod tags;
 pub mod types;
 
 pub use aa_lookup::{discover_local_models, discover_local_models_with_status};
@@ -32,6 +33,10 @@ pub use llama_local::{
 };
 pub use oauth::{pkce_s256_challenge, run_openrouter_oauth};
 pub use openai::{OpenAiProvider, fetch_openrouter_balance};
+pub use tags::{
+    ParsedThoughts, THINK_TAG_PAIRS, TOOL_CALL_TAG_PAIRS, might_contain_think_tag,
+    parse_think_tags, strip_think_tags, strip_tool_call_tags, trailing_tag_prefix_len_ci,
+};
 pub use types::{
     ChatMessage, CompletionRequest, LlmProvider, ProviderBalance, Role, StreamEvent, ToolCall,
     ToolDefinition,
@@ -233,6 +238,7 @@ mod tests {
             price_per_m: price,
             price_in_per_m: price,
             price_out_per_m: price,
+            price_cache_read_per_m: 0.0,
             tag: String::new(),
             recommended: false,
         };

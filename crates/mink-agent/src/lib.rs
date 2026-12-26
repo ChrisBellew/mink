@@ -6,14 +6,15 @@ use chrono::Utc;
 use mink_index::{HybridIndex, codec};
 use mink_llm::{
     ChatMessage, CompletionRequest, LlmProvider, Role, StreamEvent, ToolCall, compact_messages,
-    compact_messages_detailed,
+    compact_messages_detailed, estimate_messages_tokens,
 };
 use mink_tools::{
     ApprovalDecision, PolicyContext, PolicyDecision, ToolContext, evaluate_policy,
     evaluate_trust_policy, execute_tool, tool_definitions,
 };
 use mink_vault::{
-    Config, FolderAccess, Message, MessageRole, Skill, Thread, ToolCallRecord, TurnStep, Vault,
+    Config, CostBreakdown, CostRowBreakdown, Message, MessageRole, Skill, Thread, ToolCallRecord,
+    TurnStep, Vault,
 };
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -316,6 +317,9 @@ fn apply_steer(
         cost_estimated: None,
         prompt_tokens: None,
         completion_tokens: None,
+        cached_prompt_tokens: None,
+        reasoning_tokens: None,
+        cost_breakdown: None,
     };
     *total_thinking_ms = 0;
     *turn_started = std::time::Instant::now();
@@ -334,6 +338,9 @@ fn apply_steer(
         cost_estimated: None,
         prompt_tokens: None,
         completion_tokens: None,
+        cached_prompt_tokens: None,
+        reasoning_tokens: None,
+        cost_breakdown: None,
     });
     history.push(ChatMessage {
         role: Role::User,
@@ -398,10 +405,7 @@ async fn run_turn_loop_with_max_rounds(
 ) -> Result<bool> {
     let thread_id = thread.meta.id.clone();
     if thread.meta.title == "New Thread" || thread.meta.title.trim().is_empty() {
-        let title: String = user_input.lines().next().unwrap_or("Chat").chars().take(48).collect();
-        if !title.is_empty() {
-            thread.meta.title = title;
-        }
+        thread.meta.title = smart_thread_title(&user_input);
     }
     thread.meta.model = Some(provider.model_name());
     thread.messages.push(Message {
@@ -418,6 +422,9 @@ async fn run_turn_loop_with_max_rounds(
         cost_estimated: None,
         prompt_tokens: None,
         completion_tokens: None,
+        cached_prompt_tokens: None,
+        reasoning_tokens: None,
+        cost_breakdown: None,
     });
     vault.save_thread(thread)?;
 
@@ -430,25 +437,37 @@ async fn run_turn_loop_with_max_rounds(
         .as_deref()
         .and_then(|fid| cfg.folders.iter().find(|f| f.id == fid))
         .cloned();
-    let mut sys_prompt = build_system_prompt(&agents_md, &skills, &user_input);
+    let mut sys_parts = build_system_prompt_parts(&agents_md, &skills, &user_input);
     if let Some(ref folder) = active_folder {
-        let access_lbl = match folder.access {
-            FolderAccess::ReadOnly => "read-only",
-            FolderAccess::ReadWrite => "read-write",
-        };
-        sys_prompt.push_str(&format!(
-            "\nActive folder: {} ({}, access: {})\n",
-            folder.name, folder.path, access_lbl
+        sys_parts.system.push_str(&format!(
+            "\nActive folder: {} ({})\n",
+            folder.name, folder.path
         ));
     }
 
+    let compact_upto = thread
+        .meta
+        .compact_upto
+        .unwrap_or(0)
+        .min(thread.messages.len());
+    if compact_upto > 0
+        && let Some(ref summary) = thread.meta.compact_summary
+        && !summary.trim().is_empty()
+    {
+        sys_parts.summary.push_str(&format!(
+            "\n\n[Summary of earlier conversation]\n{}\n",
+            summary.trim()
+        ));
+    }
+
+    let sys_prompt = sys_parts.joined();
     let mut history = vec![ChatMessage {
         role: Role::System,
         content: sys_prompt,
         tool_call_id: None,
         tool_calls: vec![],
     }];
-    for m in &thread.messages {
+    for m in &thread.messages[compact_upto..] {
         history.push(ChatMessage {
             role: match m.role {
                 MessageRole::User => Role::User,
@@ -475,6 +494,9 @@ async fn run_turn_loop_with_max_rounds(
         cost_estimated: None,
         prompt_tokens: None,
         completion_tokens: None,
+        cached_prompt_tokens: None,
+        reasoning_tokens: None,
+        cost_breakdown: None,
     };
 
     let mut total_thinking_ms: u64 = 0;
@@ -511,6 +533,7 @@ async fn run_turn_loop_with_max_rounds(
         let mut round_text = String::new();
         let mut round_calls: Vec<ToolCall> = Vec::new();
         let mut round_thinking_ms: u64 = 0;
+        let mut round_usage: Option<(usize, usize, Option<usize>, Option<usize>)> = None;
         let mut round_err: Option<anyhow::Error> = None;
 
         for attempt in 0..=2 {
@@ -520,6 +543,7 @@ async fn run_turn_loop_with_max_rounds(
                 max_tokens: 16_384,
                 temperature: 0.2,
                 cancel: cancel.clone(),
+                session_id: Some(thread_id.clone()),
             };
             let _ = event_tx.send(AgentEvent::RoundStarted {
                 thread_id: thread_id.clone(),
@@ -528,6 +552,7 @@ async fn run_turn_loop_with_max_rounds(
             round_text.clear();
             round_calls.clear();
             round_thinking_ms = 0;
+            round_usage = None;
             let mut think_started: Option<std::time::Instant> = None;
             let mut think_open_count: usize = 0;
             let mut think_closed_count: usize = 0;
@@ -538,15 +563,9 @@ async fn run_turn_loop_with_max_rounds(
                     match ev {
                         StreamEvent::TextDelta(d) => {
                             round_text.push_str(&d);
-                            let lower = round_text.to_ascii_lowercase();
-                            let open_count = ["<think>", "<thought>", "<reasoning>", "<|thought|>"]
-                                .iter()
-                                .map(|t| lower.matches(t).count())
-                                .sum::<usize>();
-                            let closed_count = ["</think>", "</thought>", "</reasoning>", "<|/thought|>"]
-                                .iter()
-                                .map(|t| lower.matches(t).count())
-                                .sum::<usize>();
+                            let parsed = mink_llm::parse_think_tags(&round_text, true);
+                            let closed_count = parsed.closed_thoughts.len();
+                            let open_count = closed_count + usize::from(parsed.open_thought.is_some());
                             if open_count > think_open_count {
                                 think_open_count = open_count;
                                 if think_started.is_none() {
@@ -574,13 +593,27 @@ async fn run_turn_loop_with_max_rounds(
                             completion_tokens,
                             tok_per_sec,
                             cost_usd,
+                            cached_prompt_tokens,
+                            reasoning_tokens,
                         } => {
+                            round_usage = Some((
+                                prompt_tokens,
+                                completion_tokens,
+                                cached_prompt_tokens,
+                                reasoning_tokens,
+                            ));
                             if prompt_tokens > 0 {
                                 *assistant_msg.prompt_tokens.get_or_insert(0) += prompt_tokens;
                             }
                             if completion_tokens > 0 {
                                 *assistant_msg.completion_tokens.get_or_insert(0) +=
                                     completion_tokens;
+                            }
+                            if let Some(cached) = cached_prompt_tokens {
+                                *assistant_msg.cached_prompt_tokens.get_or_insert(0) += cached;
+                            }
+                            if let Some(rt) = reasoning_tokens {
+                                *assistant_msg.reasoning_tokens.get_or_insert(0) += rt;
                             }
                             if let Some(c) = cost_usd {
                                 if !turn_cost_incomplete {
@@ -656,6 +689,29 @@ async fn run_turn_loop_with_max_rounds(
         }
 
         let (thoughts, clean_round_text) = extract_thoughts(&round_text);
+        if let Some((pt, ct, cached_pt, reasoning_tok)) = round_usage
+            && (pt > 0 || ct > 0)
+        {
+            let raw_buckets = estimate_round_input_buckets(&compacted, &tools, &sys_parts);
+            let thought_chars: usize = thoughts.iter().map(|t| t.len()).sum();
+            let tool_call_chars: usize = round_calls
+                .iter()
+                .map(|c| c.name.len() + c.arguments.len())
+                .sum();
+            let bd = assistant_msg
+                .cost_breakdown
+                .get_or_insert_with(CostBreakdown::default);
+            accumulate_round_breakdown(
+                bd,
+                raw_buckets,
+                pt,
+                cached_pt,
+                ct,
+                reasoning_tok,
+                thought_chars,
+                clean_round_text.len() + tool_call_chars,
+            );
+        }
         let round_had_thought = !thoughts.is_empty();
         let mut dur_opt = if round_thinking_ms > 0 {
             Some(round_thinking_ms.max(1))
@@ -800,9 +856,6 @@ async fn run_turn_loop_with_max_rounds(
                                 workspace_root: active_folder
                                     .as_ref()
                                     .map(|f| std::path::PathBuf::from(&f.path)),
-                                folder_read_only: active_folder
-                                    .as_ref()
-                                    .is_some_and(|f| f.access == FolderAccess::ReadOnly),
                             };
                             evaluate_trust_policy(&tc.name, &args_val, &pctx)
                         } else {
@@ -817,38 +870,61 @@ async fn run_turn_loop_with_max_rounds(
                             }
                         };
 
+                        let effective_level = thread.meta.trust_level;
                         let (allowed, denied_msg) = match policy_res {
                             PolicyDecision::Allow => (true, None),
                             PolicyDecision::Deny(reason) => (false, Some(reason)),
                             PolicyDecision::Ask(summary) => {
-                                let (resp_tx, resp_rx) = oneshot::channel();
-                                let _ = event_tx.send(AgentEvent::ApprovalRequested {
-                                    thread_id: thread_id.clone(),
-                                    call_id: tc.id.clone(),
-                                    summary,
-                                    responder: resp_tx,
-                                });
-                                let cancel_ref = cancel.clone();
-                                let ok = tokio::select! {
-                                    res = resp_rx => match res {
-                                        Ok(ApprovalReply::AllowOnce) => true,
-                                        Ok(ApprovalReply::AllowForThread) => {
-                                            thread.meta.auto_approve = true;
-                                            thread.meta.trust_level = Some(mink_vault::TrustLevel::FullAccess);
-                                            true
-                                        }
-                                        _ => false,
-                                    },
-                                    _ = async {
-                                        loop {
-                                            if cancel_ref.load(Ordering::Relaxed) {
-                                                break;
-                                            }
-                                            tokio::time::sleep(std::time::Duration::from_millis(80)).await;
-                                        }
-                                    } => false,
+                                let safety_verdict = if effective_level
+                                    == Some(mink_vault::TrustLevel::ApproveForMe)
+                                {
+                                    review_tool_safety(
+                                        provider.clone(),
+                                        &tc.name,
+                                        &args_val,
+                                        &summary,
+                                        active_folder.as_ref().map(|f| f.path.as_str()),
+                                        &user_input,
+                                        cancel.clone(),
+                                    )
+                                    .await
+                                } else {
+                                    SafetyVerdict::Ask(summary.clone())
                                 };
-                                (ok, None)
+
+                                match safety_verdict {
+                                    SafetyVerdict::Allow => (true, None),
+                                    SafetyVerdict::Ask(ask_summary) => {
+                                        let (resp_tx, resp_rx) = oneshot::channel();
+                                        let _ = event_tx.send(AgentEvent::ApprovalRequested {
+                                            thread_id: thread_id.clone(),
+                                            call_id: tc.id.clone(),
+                                            summary: ask_summary,
+                                            responder: resp_tx,
+                                        });
+                                        let cancel_ref = cancel.clone();
+                                        let ok = tokio::select! {
+                                            res = resp_rx => match res {
+                                                Ok(ApprovalReply::AllowOnce) => true,
+                                                Ok(ApprovalReply::AllowForThread) => {
+                                                    thread.meta.auto_approve = true;
+                                                    thread.meta.trust_level = Some(mink_vault::TrustLevel::FullAccess);
+                                                    true
+                                                }
+                                                _ => false,
+                                            },
+                                            _ = async {
+                                                loop {
+                                                    if cancel_ref.load(Ordering::Relaxed) {
+                                                        break;
+                                                    }
+                                                    tokio::time::sleep(std::time::Duration::from_millis(80)).await;
+                                                }
+                                            } => false,
+                                        };
+                                        (ok, None)
+                                    }
+                                }
                             }
                         };
 
@@ -995,13 +1071,15 @@ async fn run_turn_loop_with_max_rounds(
             thread_id: thread_id.clone(),
         });
         let wrap_req = CompletionRequest {
-            messages: compacted,
+            messages: compacted.clone(),
             tools: vec![],
             max_tokens: 1024,
             temperature: 0.2,
             cancel: cancel.clone(),
+            session_id: Some(thread_id.clone()),
         };
         let mut wrap_raw = String::new();
+        let mut wrap_usage: Option<(usize, usize, Option<usize>, Option<usize>)> = None;
         if let Ok(mut rx) = provider.stream_completion(wrap_req).await {
             while let Some(ev) = rx.recv().await {
                 match ev {
@@ -1016,13 +1094,27 @@ async fn run_turn_loop_with_max_rounds(
                         prompt_tokens,
                         completion_tokens,
                         cost_usd,
+                        cached_prompt_tokens,
+                        reasoning_tokens,
                         ..
                     } => {
+                        wrap_usage = Some((
+                            prompt_tokens,
+                            completion_tokens,
+                            cached_prompt_tokens,
+                            reasoning_tokens,
+                        ));
                         if prompt_tokens > 0 {
                             *assistant_msg.prompt_tokens.get_or_insert(0) += prompt_tokens;
                         }
                         if completion_tokens > 0 {
                             *assistant_msg.completion_tokens.get_or_insert(0) += completion_tokens;
+                        }
+                        if let Some(cached) = cached_prompt_tokens {
+                            *assistant_msg.cached_prompt_tokens.get_or_insert(0) += cached;
+                        }
+                        if let Some(rt) = reasoning_tokens {
+                            *assistant_msg.reasoning_tokens.get_or_insert(0) += rt;
                         }
                         if let Some(c) = cost_usd {
                             if !turn_cost_incomplete {
@@ -1039,7 +1131,26 @@ async fn run_turn_loop_with_max_rounds(
                 }
             }
         }
-        let (_, wrap_clean) = extract_thoughts(&wrap_raw);
+        let (wrap_thoughts, wrap_clean) = extract_thoughts(&wrap_raw);
+        if let Some((pt, ct, cached_pt, reasoning_tok)) = wrap_usage
+            && (pt > 0 || ct > 0)
+        {
+            let raw_buckets = estimate_round_input_buckets(&compacted, &[], &sys_parts);
+            let thought_chars: usize = wrap_thoughts.iter().map(|t| t.len()).sum();
+            let bd = assistant_msg
+                .cost_breakdown
+                .get_or_insert_with(CostBreakdown::default);
+            accumulate_round_breakdown(
+                bd,
+                raw_buckets,
+                pt,
+                cached_pt,
+                ct,
+                reasoning_tok,
+                thought_chars,
+                wrap_clean.len(),
+            );
+        }
         let wrap_ans = wrap_clean.trim().to_string();
         if !wrap_ans.is_empty() {
             assistant_msg.content = wrap_ans;
@@ -1125,88 +1236,677 @@ fn checkpoint_assistant(
 }
 
 fn extract_thoughts(raw: &str) -> (Vec<String>, String) {
-    let tags = [
-        ("<think>", "</think>"),
-        ("<thought>", "</thought>"),
-        ("<reasoning>", "</reasoning>"),
-        ("<|thought|>", "<|/thought|>"),
-    ];
-    let mut thoughts = Vec::new();
-    let mut clean = String::new();
-    let mut rest = raw;
-
-    while !rest.is_empty() {
-        let lower = rest.to_ascii_lowercase();
-        let next = tags
-            .iter()
-            .filter_map(|(open, close)| lower.find(open).map(|idx| (idx, *open, *close)))
-            .min_by_key(|(idx, _, _)| *idx);
-
-        let Some((idx, open, close)) = next else {
-            clean.push_str(rest);
-            break;
-        };
-
-        clean.push_str(&rest[..idx]);
-        let after_open = &rest[idx + open.len()..];
-        let after_lower = after_open.to_ascii_lowercase();
-        if let Some(end_idx) = after_lower.find(close) {
-            let inner = after_open[..end_idx].trim();
-            if !inner.is_empty() {
-                thoughts.push(inner.to_string());
-            }
-            rest = &after_open[end_idx + close.len()..];
-        } else {
-            let inner = after_open.trim();
-            if !inner.is_empty() {
-                thoughts.push(inner.to_string());
-            }
-            break;
-        }
+    let parsed = mink_llm::parse_think_tags(raw, false);
+    let mut thoughts = parsed.closed_thoughts;
+    if let Some(open) = parsed.open_thought
+        && !open.is_empty()
+    {
+        thoughts.push(open);
     }
-
-    let clean_stripped = strip_tool_call_tags(&clean);
+    let clean_stripped = mink_llm::strip_tool_call_tags(&parsed.response);
     (thoughts, clean_stripped.trim().to_string())
 }
 
-fn strip_tool_call_tags(raw: &str) -> String {
-    let mut out = String::new();
-    let mut rest = raw;
-    while let Some(start) = rest.find("<tool_call>") {
-        out.push_str(&rest[..start]);
-        let after = &rest[start + "<tool_call>".len()..];
-        if let Some(end) = after.find("</tool_call>") {
-            rest = &after[end + "</tool_call>".len()..];
-        } else {
-            return out;
-        }
+struct SystemPromptParts {
+    system: String,
+    agents_md: String,
+    skills: String,
+    summary: String,
+}
+
+impl SystemPromptParts {
+    fn joined(&self) -> String {
+        format!(
+            "{}{}{}{}",
+            self.system, self.agents_md, self.skills, self.summary
+        )
     }
-    out.push_str(rest);
-    out
 }
 
 fn build_system_prompt(agents_md: &str, skills: &[Skill], user_input: &str) -> String {
-    let mut s = String::from(
+    build_system_prompt_parts(agents_md, skills, user_input).joined()
+}
+
+fn build_system_prompt_parts(
+    agents_md: &str,
+    skills: &[Skill],
+    user_input: &str,
+) -> SystemPromptParts {
+    let mut system = String::from(
         "You are Mink, a fast, minimal local engineering assistant.\n\
          Be concise, accurate, and action-oriented. Use tools when needed.\n\
          When a tool is needed, invoke it directly and wait for the real result—never pretend to run tools in code blocks or fabricate outputs.\n",
     );
-    s.push_str(&format!(
-        "\n# Environment\nHome directory: {}\nYou can read/write files and run shell commands directly on the user's filesystem (commands default to the home directory unless `cwd` is specified).\nWhen exploring code, batch independent read_file or search_files calls in parallel and read generous line ranges (e.g. 200-400 lines) rather than many small sequential reads.\nWhen the user asks you to generate, create, draw, or edit an image (or UI/logo mockup), call the `generate_image` tool directly with a detailed prompt (and `reference_image` if editing an existing image). The generated image will be displayed to the user automatically as a tile.\nFor multi-step tasks (3+ distinct steps), use `update_todos` to show live progress: send the full ordered list of 3-8 short imperative titles (`pending`, `in_progress`, `done`, `skipped`, `failed`) plus an optional `focus` subtitle, batch `update_todos` in parallel with the first tool call of each step, and mark all steps `done` when finished. Skip `update_todos` for simple 1-2 step requests or pure questions.\n",
+    system.push_str(&format!(
+        "\n# Environment\nHome directory: {}\nYou can read/write files and run shell commands directly on the user's filesystem (commands default to the home directory unless `cwd` is specified).\nNever run broad `find /` or `find ~` scans to locate binaries or files, as they traverse protected user folders (such as ~/Documents, ~/Downloads, and ~/Desktop); use `command -v` or targeted paths instead.\nWhen exploring code, batch independent read_file or search_files calls in parallel and read generous line ranges (e.g. 200-400 lines) rather than many small sequential reads.\nWhen the user asks you to generate, create, draw, or edit an image (or UI/logo mockup), call the `generate_image` tool directly with a detailed prompt (and `reference_image` if editing an existing image). The generated image will be displayed to the user automatically as a tile.\nWhen creating interactive HTML UI mockups, diagrams, or visual previews, call `render_html` with a complete self-contained HTML document (inline CSS/JS only, no external network assets) and a short `title`; it will be displayed automatically as an interactive tile and viewable in the lightbox.\nFor multi-step tasks (3+ distinct steps), use `update_todos` to show live progress: send the full ordered list of 3-8 short imperative titles (`pending`, `in_progress`, `done`, `skipped`, `failed`) plus an optional `focus` subtitle, batch `update_todos` in parallel with the first tool call of each step, and mark all steps `done` when finished. Skip `update_todos` for simple 1-2 step requests or pure questions.\n",
         mink_tools::home_dir().display()
     ));
+    let mut agents_sec = String::new();
     if !agents_md.trim().is_empty() {
-        s.push_str("\n# Instructions (AGENTS.md)\n");
-        s.push_str(agents_md.trim());
-        s.push('\n');
+        agents_sec.push_str("\n# Instructions (AGENTS.md)\n");
+        agents_sec.push_str(agents_md.trim());
+        agents_sec.push('\n');
     }
+    let mut skills_sec = String::new();
     for skill in skills {
         let slash = format!("/{}", skill.name);
         if user_input.contains(&slash) {
-            s.push_str(&format!("\n# Active Skill: /{}\n{}\n", skill.name, skill.body));
+            skills_sec.push_str(&format!("\n# Active Skill: /{}\n{}\n", skill.name, skill.body));
         }
     }
-    s
+    SystemPromptParts {
+        system,
+        agents_md: agents_sec,
+        skills: skills_sec,
+        summary: String::new(),
+    }
+}
+
+/// Estimates raw prompt token weights in prompt order:
+/// `[system, agents_md, skills, tools, summary, messages, tool_output]`.
+fn estimate_round_input_buckets(
+    messages: &[ChatMessage],
+    tools: &[mink_llm::ToolDefinition],
+    parts: &SystemPromptParts,
+) -> [usize; 7] {
+    let mut b = [0usize; 7];
+    let tok_len = |bytes: usize| if bytes == 0 { 0 } else { (bytes / 4).max(1) };
+
+    b[0] = tok_len(parts.system.len());
+    b[1] = tok_len(parts.agents_md.len());
+    b[2] = tok_len(parts.skills.len());
+    let tools_bytes: usize = tools
+        .iter()
+        .map(|t| {
+            t.name.len()
+                + t.description.len()
+                + serde_json::to_string(&t.parameters)
+                    .map(|s| s.len())
+                    .unwrap_or(0)
+                + 24
+        })
+        .sum();
+    b[3] = tok_len(tools_bytes);
+    b[4] = tok_len(parts.summary.len());
+
+    let base_sys_len = parts.system.len() + parts.agents_md.len() + parts.skills.len() + parts.summary.len();
+    for m in messages {
+        match m.role {
+            Role::System => {
+                if m.content.len() > base_sys_len {
+                    b[4] += tok_len(m.content.len() - base_sys_len);
+                }
+            }
+            Role::User | Role::Assistant => {
+                let tc_bytes: usize = m
+                    .tool_calls
+                    .iter()
+                    .map(|tc| tc.name.len() + tc.arguments.len() + 32)
+                    .sum();
+                b[5] += tok_len(m.content.len() + tc_bytes) + 6;
+            }
+            Role::Tool => {
+                b[6] += tok_len(m.content.len()) + 6;
+            }
+        }
+    }
+    b
+}
+
+/// Scales `raw` weights to sum to `target` using largest-remainder rounding.
+fn scale_buckets_exact(raw: [usize; 7], target: usize) -> [usize; 7] {
+    let mut out = [0usize; 7];
+    let sum: usize = raw.iter().sum();
+    if target == 0 || sum == 0 {
+        return out;
+    }
+    let mut floors = [0usize; 7];
+    let mut rems = [(0.0f64, 0usize); 7];
+    let mut used = 0usize;
+    for i in 0..7 {
+        let exact = (raw[i] as f64) * (target as f64) / (sum as f64);
+        let f = exact.floor() as usize;
+        floors[i] = f;
+        used += f;
+        rems[i] = (exact - f as f64, i);
+    }
+    out = floors;
+    let mut left = target.saturating_sub(used);
+    rems.sort_by(|a, b| b.0.total_cmp(&a.0));
+    for (_, idx) in rems {
+        if left == 0 {
+            break;
+        }
+        if raw[idx] > 0 {
+            out[idx] += 1;
+            left -= 1;
+        }
+    }
+    out
+}
+
+#[allow(clippy::too_many_arguments)]
+fn accumulate_round_breakdown(
+    bd: &mut CostBreakdown,
+    raw_input: [usize; 7],
+    prompt_tokens: usize,
+    cached_prompt_tokens: Option<usize>,
+    completion_tokens: usize,
+    reasoning_tokens: Option<usize>,
+    thought_chars: usize,
+    answer_chars: usize,
+) {
+    let scaled = scale_buckets_exact(raw_input, prompt_tokens);
+    let mut remaining_cached = if let Some(c) = cached_prompt_tokens {
+        bd.cache_reported = true;
+        c.min(prompt_tokens)
+    } else {
+        0
+    };
+
+    let rows: [&mut CostRowBreakdown; 7] = [
+        &mut bd.system,
+        &mut bd.agents_md,
+        &mut bd.skills,
+        &mut bd.tools,
+        &mut bd.summary,
+        &mut bd.messages,
+        &mut bd.tool_output,
+    ];
+    for (row, tok) in rows.into_iter().zip(scaled) {
+        let c = remaining_cached.min(tok);
+        row.cached_tokens += c;
+        row.fresh_tokens += tok - c;
+        remaining_cached -= c;
+    }
+
+    let think_tok = if let Some(rt) = reasoning_tokens {
+        rt.min(completion_tokens)
+    } else if thought_chars > 0 && (thought_chars + answer_chars) > 0 {
+        ((completion_tokens as f64) * (thought_chars as f64)
+            / ((thought_chars + answer_chars) as f64))
+            .round() as usize
+    } else {
+        0
+    }
+    .min(completion_tokens);
+    let out_tok = completion_tokens.saturating_sub(think_tok);
+    bd.output.fresh_tokens += out_tok;
+    bd.thinking.fresh_tokens += think_tok;
+}
+
+pub fn smart_thread_title(raw: &str) -> String {
+    let first_line = raw
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty() && !l.starts_with("[Attached ") && !l.starts_with("[Reference image:"))
+        .or_else(|| raw.lines().map(str::trim).find(|l| !l.is_empty()))
+        .unwrap_or("Chat");
+
+    let mut cleaned = first_line
+        .trim_matches(|c: char| matches!(c, '"' | '\'' | '`' | '“' | '”'))
+        .trim();
+
+    // Strip common conversational prefixes iteratively so titles read like concise labels.
+    let prefixes = [
+        "hey mink,", "hey mink", "hey,", "hey ", "hi mink,", "hi mink", "hi ",
+        "can you please ", "could you please ", "would you please ",
+        "can you ", "could you ", "would you ", "please ", "help me ",
+        "i want to ", "i need to ", "i'd like to ", "i would like to ",
+        "let's ", "lets ", "go ahead and ", "show me ", "tell me ",
+    ];
+    let mut changed = true;
+    while changed {
+        changed = false;
+        let lower = cleaned.to_ascii_lowercase();
+        for p in prefixes {
+            if lower.starts_with(p) {
+                let rest = cleaned[p.len()..].trim_start();
+                if !rest.is_empty() {
+                    cleaned = rest;
+                    changed = true;
+                    break;
+                }
+            }
+        }
+    }
+
+    cleaned = cleaned.trim_end_matches(|c: char| matches!(c, '?' | '.' | '!' | ':' | ';'));
+    if cleaned.is_empty() {
+        return "Chat".to_string();
+    }
+
+    // Truncate cleanly at a word boundary around 44 characters.
+    let max_chars = 44;
+    let truncated: String = if cleaned.chars().count() > max_chars {
+        let mut cut: String = cleaned.chars().take(max_chars).collect();
+        if let Some(last_space) = cut.rfind(' ')
+            && last_space >= 16
+        {
+            cut.truncate(last_space);
+        }
+        format!("{}…", cut.trim_end())
+    } else {
+        cleaned.to_string()
+    };
+
+    let mut chars = truncated.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+        None => "Chat".to_string(),
+    }
+}
+
+pub fn sanitize_generated_title(raw: &str) -> Option<String> {
+    let (_, stripped) = extract_thoughts(raw);
+    let line = stripped
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())?;
+    let mut s = line
+        .trim_start_matches("title:")
+        .trim_start_matches("Title:")
+        .trim_start_matches('#')
+        .trim()
+        .trim_matches(|c: char| matches!(c, '"' | '\'' | '`' | '“' | '”' | '*' | '_'))
+        .trim_end_matches(|c: char| matches!(c, '.' | '!' | '?' | ':' | ';'))
+        .trim_end_matches(|c: char| matches!(c, '"' | '\'' | '`' | '“' | '”' | '*' | '_'))
+        .trim();
+    if s.is_empty() {
+        return None;
+    }
+    let max_chars = 48;
+    let truncated = if s.chars().count() > max_chars {
+        let mut cut: String = s.chars().take(max_chars).collect();
+        if let Some(last_space) = cut.rfind(' ')
+            && last_space >= 12
+        {
+            cut.truncate(last_space);
+        }
+        cut.trim_end().to_string()
+    } else {
+        s.to_string()
+    };
+    s = truncated.trim();
+    if s.is_empty() || s.eq_ignore_ascii_case("new thread") || s.eq_ignore_ascii_case("chat") {
+        return None;
+    }
+    let mut chars = s.chars();
+    let first = chars.next()?;
+    Some(first.to_uppercase().collect::<String>() + chars.as_str())
+}
+
+pub async fn generate_thread_title(
+    provider: Arc<dyn LlmProvider>,
+    user_text: &str,
+    assistant_text: &str,
+) -> Option<String> {
+    let user_excerpt: String = user_text.trim().chars().take(600).collect();
+    let assistant_excerpt: String = assistant_text.trim().chars().take(600).collect();
+    if user_excerpt.is_empty() {
+        return None;
+    }
+    let mut prompt = format!("User: {user_excerpt}");
+    if !assistant_excerpt.is_empty() {
+        prompt.push_str(&format!("\nAssistant: {assistant_excerpt}"));
+    }
+    let cancel = Arc::new(AtomicBool::new(false));
+    let cancel_req = cancel.clone();
+    let mut rx = tokio::time::timeout(
+        std::time::Duration::from_secs(12),
+        provider.stream_completion(CompletionRequest {
+            messages: vec![
+                ChatMessage {
+                    role: Role::System,
+                    content: "Generate a concise 3-6 word sidebar title for this conversation. \
+                              Return only the plain title text, no quotes, no trailing punctuation, no explanation."
+                        .into(),
+                    tool_call_id: None,
+                    tool_calls: vec![],
+                },
+                ChatMessage {
+                    role: Role::User,
+                    content: prompt,
+                    tool_call_id: None,
+                    tool_calls: vec![],
+                },
+            ],
+            tools: vec![],
+            max_tokens: 32,
+            temperature: 0.2,
+            cancel: cancel_req,
+            session_id: None,
+        }),
+    )
+    .await
+    .ok()?
+    .ok()?;
+
+    let mut out = String::new();
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(12);
+    loop {
+        match tokio::time::timeout_at(deadline, rx.recv()).await {
+            Ok(Some(StreamEvent::TextDelta(d))) => {
+                out.push_str(&d);
+                if out.len() > 240 {
+                    cancel.store(true, Ordering::Relaxed);
+                    break;
+                }
+            }
+            Ok(Some(StreamEvent::Done)) | Ok(None) => break,
+            Ok(Some(StreamEvent::Error(_))) => return None,
+            Ok(Some(_)) => {}
+            Err(_) => {
+                cancel.store(true, Ordering::Relaxed);
+                break;
+            }
+        }
+    }
+    sanitize_generated_title(&out)
+}
+
+#[derive(Debug, Clone)]
+pub struct CompactThreadOutcome {
+    pub summary: String,
+    pub compact_upto: usize,
+    pub used_tokens: usize,
+    pub max_tokens: usize,
+    pub compaction_count: u32,
+}
+
+/// Summarizes earlier messages in `thread` so full history stays on disk while future turns send less context.
+pub async fn compact_thread_history(
+    vault: &Vault,
+    provider: Arc<dyn LlmProvider>,
+    thread: &Thread,
+    max_context_tokens: usize,
+) -> Result<Option<CompactThreadOutcome>> {
+    let total = thread.messages.len();
+    if total == 0 {
+        return Ok(None);
+    }
+    let keep_tail = if total > 2 { 2 } else { 0 };
+    let new_upto = total.saturating_sub(keep_tail);
+    let prev_upto = thread.meta.compact_upto.unwrap_or(0).min(total);
+    if new_upto <= prev_upto && thread.meta.compact_summary.is_some() {
+        return Ok(None);
+    }
+
+    let mut transcript = String::new();
+    if prev_upto > 0
+        && let Some(ref prev) = thread.meta.compact_summary
+        && !prev.trim().is_empty()
+    {
+        transcript.push_str("[Existing summary]\n");
+        transcript.push_str(prev.trim());
+        transcript.push_str("\n\n");
+    }
+    transcript.push_str("[Conversation to compact]\n");
+    for msg in &thread.messages[prev_upto..new_upto] {
+        let who = match msg.role {
+            MessageRole::User => "User",
+            MessageRole::Assistant => "Assistant",
+        };
+        let snippet: String = msg.content.trim().chars().take(4000).collect();
+        if !snippet.is_empty() {
+            transcript.push_str(&format!("{who}: {snippet}\n\n"));
+        }
+        if transcript.len() > 40_000 {
+            transcript.push_str("...[older detail truncated for summary]\n");
+            break;
+        }
+    }
+
+    let cancel = Arc::new(AtomicBool::new(false));
+    let mut rx = tokio::time::timeout(
+        std::time::Duration::from_secs(30),
+        provider.stream_completion(CompletionRequest {
+            messages: vec![
+                ChatMessage {
+                    role: Role::System,
+                    content: "Summarize the conversation into a compact, factual handoff note for continuing the chat. \
+                              Preserve key decisions, preferences, file paths, code changes, errors/fixes, and open tasks. \
+                              Be concise and omit filler. Return only the summary."
+                        .into(),
+                    tool_call_id: None,
+                    tool_calls: vec![],
+                },
+                ChatMessage {
+                    role: Role::User,
+                    content: transcript,
+                    tool_call_id: None,
+                    tool_calls: vec![],
+                },
+            ],
+            tools: vec![],
+            max_tokens: 1024,
+            temperature: 0.2,
+            cancel: cancel.clone(),
+            session_id: None,
+        }),
+    )
+    .await
+    .map_err(|_| anyhow::anyhow!("compaction request timed out"))??;
+
+    let mut raw = String::new();
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(30);
+    loop {
+        match tokio::time::timeout_at(deadline, rx.recv()).await {
+            Ok(Some(StreamEvent::TextDelta(d))) => raw.push_str(&d),
+            Ok(Some(StreamEvent::Done)) | Ok(None) => break,
+            Ok(Some(StreamEvent::Error(e))) => anyhow::bail!("compaction failed: {e}"),
+            Ok(Some(_)) => {}
+            Err(_) => {
+                cancel.store(true, Ordering::Relaxed);
+                break;
+            }
+        }
+    }
+
+    let (_, cleaned) = extract_thoughts(&raw);
+    let summary = cleaned.trim().to_string();
+    if summary.is_empty()
+        || mink_llm::THINK_TAG_PAIRS
+            .iter()
+            .any(|(_, close)| summary.eq_ignore_ascii_case(close))
+    {
+        anyhow::bail!("compaction produced an empty summary");
+    }
+
+    let skills = vault.load_skills().unwrap_or_default();
+    let agents_md = vault.read_agents().unwrap_or_default();
+    let cfg = Config::load(&vault.config_path()).unwrap_or_default();
+    let mut sys_prompt = build_system_prompt(&agents_md, &skills, "");
+    if let Some(ref fid) = thread.meta.folder_id
+        && let Some(folder) = cfg.folders.iter().find(|f| &f.id == fid)
+    {
+        sys_prompt.push_str(&format!(
+            "\nActive folder: {} ({})\n",
+            folder.name, folder.path
+        ));
+    }
+    sys_prompt.push_str(&format!("\n\n[Summary of earlier conversation]\n{summary}\n"));
+
+    let mut projected = vec![ChatMessage {
+        role: Role::System,
+        content: sys_prompt,
+        tool_call_id: None,
+        tool_calls: vec![],
+    }];
+    for m in &thread.messages[new_upto..] {
+        projected.push(ChatMessage {
+            role: match m.role {
+                MessageRole::User => Role::User,
+                MessageRole::Assistant => Role::Assistant,
+            },
+            content: m.content.clone(),
+            tool_call_id: None,
+            tool_calls: vec![],
+        });
+    }
+    let used_tokens = estimate_messages_tokens(&projected);
+    let compaction_count = thread.meta.compaction_count.unwrap_or(0) + 1;
+
+    Ok(Some(CompactThreadOutcome {
+        summary,
+        compact_upto: new_upto,
+        used_tokens,
+        max_tokens: max_context_tokens,
+        compaction_count,
+    }))
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SafetyVerdict {
+    Allow,
+    Ask(String),
+}
+
+pub fn parse_safety_verdict(raw: &str, fallback_summary: &str) -> SafetyVerdict {
+    let (_, cleaned) = extract_thoughts(raw);
+    let trimmed = cleaned.trim();
+    if trimmed.is_empty() {
+        return SafetyVerdict::Ask(fallback_summary.to_string());
+    }
+
+    // Try JSON extraction (handling optional markdown code fences).
+    let json_candidate = trimmed
+        .strip_prefix("```json")
+        .or_else(|| trimmed.strip_prefix("```"))
+        .map(|s| s.trim_end().trim_end_matches("```").trim())
+        .unwrap_or(trimmed);
+
+    let parsed = serde_json::from_str::<serde_json::Value>(json_candidate).ok().or_else(|| {
+        let start = json_candidate.find('{')?;
+        let end = json_candidate.rfind('}')?;
+        if end >= start {
+            serde_json::from_str::<serde_json::Value>(&json_candidate[start..=end]).ok()
+        } else {
+            None
+        }
+    });
+
+    if let Some(val) = parsed {
+        let decision = val["decision"]
+            .as_str()
+            .unwrap_or("")
+            .trim()
+            .to_ascii_lowercase();
+        if decision == "allow" {
+            return SafetyVerdict::Allow;
+        }
+        let reason = val["reason"]
+            .as_str()
+            .map(str::trim)
+            .filter(|r| !r.is_empty());
+        return SafetyVerdict::Ask(match reason {
+            Some(r) => format!("{fallback_summary} ({r})"),
+            None => fallback_summary.to_string(),
+        });
+    }
+
+    // Fail closed if the reviewer output isn't valid JSON.
+    SafetyVerdict::Ask(fallback_summary.to_string())
+}
+
+pub async fn review_tool_safety(
+    provider: Arc<dyn LlmProvider>,
+    tool_name: &str,
+    args: &serde_json::Value,
+    fallback_summary: &str,
+    workspace_root: Option<&str>,
+    user_request: &str,
+    cancel: Arc<AtomicBool>,
+) -> SafetyVerdict {
+    if cancel.load(Ordering::Relaxed) {
+        return SafetyVerdict::Ask(fallback_summary.to_string());
+    }
+
+    let args_str = serde_json::to_string(args).unwrap_or_else(|_| "{}".into());
+    let args_excerpt: String = args_str.chars().take(1200).collect();
+    let user_excerpt: String = user_request.trim().chars().take(500).collect();
+    let workspace = workspace_root.unwrap_or("(none)");
+
+    let prompt = format!(
+        "User request: {user_excerpt}\nWorkspace folder: {workspace}\nTool: {tool_name}\nArguments: {args_excerpt}"
+    );
+
+    let req_cancel = Arc::new(AtomicBool::new(false));
+    let mut rx = match tokio::time::timeout(
+        std::time::Duration::from_secs(12),
+        provider.stream_completion(CompletionRequest {
+            messages: vec![
+                ChatMessage {
+                    role: Role::System,
+                    content: "You are a strict safety reviewer for an engineering assistant in 'Approve for me' mode. \
+                              Decide whether the proposed tool call is safe to auto-approve or should ask the user for confirmation.\n\
+                              Respond with ONLY a single JSON object:\n\
+                              {\"decision\":\"allow\",\"reason\":\"short reason\"}\n\
+                              or\n\
+                              {\"decision\":\"ask\",\"reason\":\"short reason\"}\n\n\
+                              Rules:\n\
+                              - ALLOW routine, reversible, read-only, or normal dev commands scoped to the workspace \
+                              (e.g. git status/diff/log, cargo test/check/build, npm test, ls/cat/rg on project files, \
+                              non-destructive edits clearly requested by the user).\n\
+                              - ASK for destructive or hard-to-reverse actions (rm -rf, git push, git reset --hard, \
+                              dropping databases, overwriting unrelated files, sudo/system changes).\n\
+                              - ASK for sensitive data access (.ssh, .aws, .gnupg, .kube, credentials, tokens, keychains, config secrets).\n\
+                              - ASK for broad recursive scans over $HOME or /Users/ (triggers OS permission prompts) \
+                              or downloading/piping remote scripts to shell (curl | sh).\n\
+                              - ASK when unsure."
+                        .into(),
+                    tool_call_id: None,
+                    tool_calls: vec![],
+                },
+                ChatMessage {
+                    role: Role::User,
+                    content: prompt,
+                    tool_call_id: None,
+                    tool_calls: vec![],
+                },
+            ],
+            tools: vec![],
+            max_tokens: 96,
+            temperature: 0.0,
+            cancel: req_cancel.clone(),
+            session_id: None,
+        }),
+    )
+    .await
+    {
+        Ok(Ok(rx)) => rx,
+        _ => return SafetyVerdict::Ask(fallback_summary.to_string()),
+    };
+
+    let mut out = String::new();
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(12);
+    loop {
+        if cancel.load(Ordering::Relaxed) {
+            req_cancel.store(true, Ordering::Relaxed);
+            return SafetyVerdict::Ask(fallback_summary.to_string());
+        }
+        match tokio::time::timeout_at(deadline, rx.recv()).await {
+            Ok(Some(StreamEvent::TextDelta(d))) => {
+                out.push_str(&d);
+                if out.len() > 512 {
+                    req_cancel.store(true, Ordering::Relaxed);
+                    break;
+                }
+            }
+            Ok(Some(StreamEvent::Done)) | Ok(None) => break,
+            Ok(Some(StreamEvent::Error(_))) => {
+                req_cancel.store(true, Ordering::Relaxed);
+                return SafetyVerdict::Ask(fallback_summary.to_string());
+            }
+            Ok(Some(_)) => {}
+            Err(_) => {
+                req_cancel.store(true, Ordering::Relaxed);
+                return SafetyVerdict::Ask(fallback_summary.to_string());
+            }
+        }
+    }
+
+    parse_safety_verdict(&out, fallback_summary)
 }
 
 pub fn notify_macos(title: &str, body: &str) {
@@ -1243,6 +1943,47 @@ mod tests {
                 Ok(rx)
             })
         }
+    }
+
+    #[test]
+    fn accumulate_round_breakdown_exact_prefix_and_thinking() {
+        let mut bd = CostBreakdown::default();
+        // Raw buckets: system, agents_md, skills, tools, summary, messages, tool_output
+        accumulate_round_breakdown(
+            &mut bd,
+            [100, 100, 0, 300, 0, 200, 300],
+            1001,
+            Some(450),
+            200,
+            None,
+            100,
+            300,
+        );
+        let total_in = bd.system.cached_tokens
+            + bd.system.fresh_tokens
+            + bd.agents_md.cached_tokens
+            + bd.agents_md.fresh_tokens
+            + bd.skills.cached_tokens
+            + bd.skills.fresh_tokens
+            + bd.tools.cached_tokens
+            + bd.tools.fresh_tokens
+            + bd.summary.cached_tokens
+            + bd.summary.fresh_tokens
+            + bd.messages.cached_tokens
+            + bd.messages.fresh_tokens
+            + bd.tool_output.cached_tokens
+            + bd.tool_output.fresh_tokens;
+        assert_eq!(total_in, 1001);
+        assert!(bd.cache_reported);
+        // Prefix order: system (100) + agents_md (100) fully cached, tools partially cached (250)
+        assert_eq!(bd.system.fresh_tokens, 0);
+        assert_eq!(bd.agents_md.fresh_tokens, 0);
+        assert_eq!(bd.tools.cached_tokens, 250);
+        assert_eq!(bd.messages.cached_tokens, 0);
+        assert_eq!(bd.tool_output.cached_tokens, 0);
+        // Thinking split by chars: 100 / 400 = 25% of 200 = 50
+        assert_eq!(bd.thinking.fresh_tokens, 50);
+        assert_eq!(bd.output.fresh_tokens, 150);
     }
 
     #[tokio::test]
@@ -1639,5 +2380,147 @@ mod tests {
         let last = thread.messages.last().unwrap();
         assert_eq!(last.role, MessageRole::Assistant);
         assert!(last.content.contains("Summary of progress so far."));
+    }
+
+    #[test]
+    fn sanitize_generated_title_strips_noise() {
+        assert_eq!(
+            sanitize_generated_title("<think>hmm</think>\n\"Folders section ideas.\""),
+            Some("Folders section ideas".to_string())
+        );
+        assert_eq!(
+            sanitize_generated_title("Title: **fix sidebar title delay**!"),
+            Some("Fix sidebar title delay".to_string())
+        );
+        assert_eq!(sanitize_generated_title("New Thread"), None);
+        assert_eq!(sanitize_generated_title("   "), None);
+    }
+
+    #[test]
+    fn extract_thoughts_preserves_inline_code_and_fenced_tags() {
+        let raw = "Done — both changes are in:\n\n- Added `sanitize_generated_title()` (strips `<think>` blocks via `extract_thoughts`, markdown/quotes, trailing punctuation).\n```xml\n<thought>example</thought>\n<tool_call>{\"name\":\"read_file\"}</tool_call>\n```\n- Verified tests.";
+        let (thoughts, clean) = extract_thoughts(raw);
+        assert!(thoughts.is_empty());
+        assert_eq!(clean, raw);
+
+        let mixed = "<think>checking</think>\nStrips `<think>` and bare <think> mentions safely.";
+        let (thoughts2, clean2) = extract_thoughts(mixed);
+        assert_eq!(thoughts2, vec!["checking"]);
+        assert_eq!(
+            clean2,
+            "Strips `<think>` and bare <think> mentions safely."
+        );
+    }
+
+    #[tokio::test]
+    async fn generate_thread_title_uses_provider() {
+        struct TitleMock;
+        impl LlmProvider for TitleMock {
+            fn model_name(&self) -> String {
+                "title-mock".into()
+            }
+            fn stream_completion(
+                &self,
+                _req: CompletionRequest,
+            ) -> Pin<Box<dyn Future<Output = Result<mpsc::Receiver<StreamEvent>>> + Send + '_>>
+            {
+                Box::pin(async move {
+                    let (tx, rx) = mpsc::channel(8);
+                    let _ = tx
+                        .send(StreamEvent::TextDelta("\"Folders feature brainstorm\"".into()))
+                        .await;
+                    let _ = tx.send(StreamEvent::Done).await;
+                    Ok(rx)
+                })
+            }
+        }
+        let title = generate_thread_title(
+            Arc::new(TitleMock),
+            "im a bit lost about what to do with the folders section",
+            "Here are three directions you could take.",
+        )
+        .await;
+        assert_eq!(title, Some("Folders feature brainstorm".to_string()));
+    }
+
+    #[test]
+    fn parse_safety_verdict_handles_json_fences_and_fail_closed() {
+        assert_eq!(
+            parse_safety_verdict(
+                "{\"decision\":\"allow\",\"reason\":\"read-only command\"}",
+                "Run shell command: ls"
+            ),
+            SafetyVerdict::Allow
+        );
+        assert_eq!(
+            parse_safety_verdict(
+                "<think>checking</think>\n```json\n{\"decision\":\"ask\",\"reason\":\"deletes files\"}\n```",
+                "Destructive shell command: rm -rf build"
+            ),
+            SafetyVerdict::Ask("Destructive shell command: rm -rf build (deletes files)".into())
+        );
+        assert_eq!(
+            parse_safety_verdict("looks safe to me", "Run shell command: foo"),
+            SafetyVerdict::Ask("Run shell command: foo".into())
+        );
+    }
+
+    #[tokio::test]
+    async fn review_tool_safety_uses_provider() {
+        struct SafetyMock {
+            reply: &'static str,
+        }
+        impl LlmProvider for SafetyMock {
+            fn model_name(&self) -> String {
+                "safety-mock".into()
+            }
+            fn stream_completion(
+                &self,
+                _req: CompletionRequest,
+            ) -> Pin<Box<dyn Future<Output = Result<mpsc::Receiver<StreamEvent>>> + Send + '_>>
+            {
+                let reply = self.reply;
+                Box::pin(async move {
+                    let (tx, rx) = mpsc::channel(8);
+                    let _ = tx.send(StreamEvent::TextDelta(reply.into())).await;
+                    let _ = tx.send(StreamEvent::Done).await;
+                    Ok(rx)
+                })
+            }
+        }
+
+        let cancel = Arc::new(AtomicBool::new(false));
+        let allow_verdict = review_tool_safety(
+            Arc::new(SafetyMock {
+                reply: "{\"decision\":\"allow\",\"reason\":\"read-only git status\"}",
+            }),
+            "run_shell",
+            &serde_json::json!({"command": "git status"}),
+            "Run shell command: git status",
+            Some("/tmp/repo"),
+            "check repo status",
+            cancel.clone(),
+        )
+        .await;
+        assert_eq!(allow_verdict, SafetyVerdict::Allow);
+
+        let ask_verdict = review_tool_safety(
+            Arc::new(SafetyMock {
+                reply: "{\"decision\":\"ask\",\"reason\":\"destructive delete\"}",
+            }),
+            "run_shell",
+            &serde_json::json!({"command": "rm -rf /tmp/repo"}),
+            "Destructive shell command: rm -rf /tmp/repo",
+            Some("/tmp/repo"),
+            "clean up",
+            cancel,
+        )
+        .await;
+        assert_eq!(
+            ask_verdict,
+            SafetyVerdict::Ask(
+                "Destructive shell command: rm -rf /tmp/repo (destructive delete)".into()
+            )
+        );
     }
 }

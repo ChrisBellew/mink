@@ -1,3 +1,4 @@
+pub mod html_artifact;
 pub mod image_gen;
 pub mod policy;
 pub mod shell;
@@ -138,6 +139,16 @@ pub fn tool_definitions() -> Vec<ToolDefinition> {
             },
             "required": ["prompt"]
         })),
+        def("render_html", "Render a self-contained HTML artifact (interactive UI mockup, diagram, or visualization) viewable as a preview tile and in the lightbox.", json!({
+            "type": "object",
+            "properties": {
+                "title": {"type": "string", "description": "Short title shown on the tile and lightbox bar."},
+                "html": {"type": "string", "description": "Complete self-contained HTML document (inline CSS and JS only; no external network requests)."},
+                "width": {"type": "integer", "description": "Optional preferred viewport width in pixels (240-2400)."},
+                "height": {"type": "integer", "description": "Optional preferred viewport height in pixels (160-1800)."}
+            },
+            "required": ["title", "html"]
+        })),
         def("update_todos", "Update the live progress checklist shown to the user for multi-step tasks (3+ steps). Always send the full ordered list of steps.", json!({
             "type": "object",
             "properties": {
@@ -227,6 +238,7 @@ async fn execute_inner(name: &str, args: &Value, ctx: &ToolContext) -> Result<To
             }))?))
         }
         "generate_image" => image_gen::generate_image(args, &ctx.vault).await,
+        "render_html" => html_artifact::render_html(args, &ctx.vault).await,
         "read_file" => {
             let p = resolve_path(args["path"].as_str().unwrap_or(""));
             let start = args["start_line"].as_u64().unwrap_or(1).max(1) as usize;
@@ -314,7 +326,8 @@ async fn execute_inner(name: &str, args: &Value, ctx: &ToolContext) -> Result<To
                 _ => home_dir(),
             };
             let re = Regex::new(&pattern)?;
-            let max_depth = if root == home_dir() { 4 } else { 12 };
+            let is_home_root = root == home_dir();
+            let max_depth = if is_home_root { 4 } else { 12 };
             tokio::task::spawn_blocking(move || -> Result<ToolOutcome> {
                 let started = std::time::Instant::now();
                 let mut hits = Vec::new();
@@ -323,35 +336,13 @@ async fn execute_inner(name: &str, args: &Value, ctx: &ToolContext) -> Result<To
                 let walker = WalkBuilder::new(&root)
                     .max_depth(Some(max_depth))
                     .max_filesize(Some(512 * 1024))
-                    .filter_entry(|e| {
+                    .filter_entry(move |e| {
                         if e.depth() == 0 {
                             return true;
                         }
                         if e.file_type().is_some_and(|ft| ft.is_dir()) {
                             let name = e.file_name().to_string_lossy();
-                            return !matches!(
-                                name.as_ref(),
-                                "Library"
-                                    | "Applications"
-                                    | "Movies"
-                                    | "Music"
-                                    | "Pictures"
-                                    | ".Trash"
-                                    | "node_modules"
-                                    | "target"
-                                    | ".git"
-                                    | ".venv"
-                                    | "venv"
-                                    | "__pycache__"
-                                    | "dist"
-                                    | "build"
-                                    | "models"
-                                    | ".cache"
-                                    | "Caches"
-                                    | "Pods"
-                                    | ".cargo"
-                                    | ".rustup"
-                            );
+                            return !should_skip_search_dir(&name, is_home_root, e.depth());
                         }
                         true
                     })
@@ -468,6 +459,35 @@ pub fn home_dir() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("/"))
 }
 
+fn should_skip_search_dir(name: &str, is_home_root: bool, depth: usize) -> bool {
+    if is_home_root && depth == 1 && matches!(name, "Documents" | "Downloads" | "Desktop") {
+        return true;
+    }
+    matches!(
+        name,
+        "Library"
+            | "Applications"
+            | "Movies"
+            | "Music"
+            | "Pictures"
+            | ".Trash"
+            | "node_modules"
+            | "target"
+            | ".git"
+            | ".venv"
+            | "venv"
+            | "__pycache__"
+            | "dist"
+            | "build"
+            | "models"
+            | ".cache"
+            | "Caches"
+            | "Pods"
+            | ".cargo"
+            | ".rustup"
+    )
+}
+
 pub fn resolve_path(raw: &str) -> PathBuf {
     let trimmed = raw.trim();
     if trimmed == "~" {
@@ -526,7 +546,6 @@ mod tests {
             trust_level: TrustLevel::ReadOnly,
             skills_dir: skills.to_path_buf(),
             workspace_root: Some(ws.clone()),
-            folder_read_only: false,
         };
         assert_eq!(
             evaluate_trust_policy("read_file", &json!({"path": "/tmp/my-repo/a.rs"}), &ro_ctx),
@@ -540,8 +559,7 @@ mod tests {
         let approve_ctx = PolicyContext {
             trust_level: TrustLevel::ApproveForMe,
             skills_dir: skills.to_path_buf(),
-            workspace_root: Some(ws.clone()),
-            folder_read_only: false,
+            workspace_root: Some(ws),
         };
         assert_eq!(
             evaluate_trust_policy("write_file", &json!({"path": "/tmp/my-repo/a.rs"}), &approve_ctx),
@@ -564,16 +582,23 @@ mod tests {
             PolicyDecision::Ask(_)
         ));
 
-        let capped_ctx = PolicyContext {
+        let full_ctx = PolicyContext {
             trust_level: TrustLevel::FullAccess,
             skills_dir: skills.to_path_buf(),
-            workspace_root: Some(ws),
-            folder_read_only: true,
+            workspace_root: Some(PathBuf::from("/tmp/my-repo")),
         };
-        assert!(matches!(
-            evaluate_trust_policy("write_file", &json!({"path": "/tmp/my-repo/a.rs"}), &capped_ctx),
-            PolicyDecision::Deny(_)
-        ));
+        assert_eq!(
+            evaluate_trust_policy("run_shell", &json!({"command": "rm -rf /tmp/test"}), &full_ctx),
+            PolicyDecision::Allow
+        );
+        assert_eq!(
+            evaluate_trust_policy("run_shell", &json!({"command": "sudo ls"}), &full_ctx),
+            PolicyDecision::Allow
+        );
+        assert_eq!(
+            evaluate_trust_policy("read_file", &json!({"path": "~/.ssh/id_rsa"}), &full_ctx),
+            PolicyDecision::Allow
+        );
     }
 
     #[test]
@@ -620,5 +645,17 @@ mod tests {
         .await;
         assert!(bin_out.is_error);
         assert!(bin_out.output.contains("binary"));
+    }
+
+    #[test]
+    fn search_skips_protected_dirs_only_at_home_root() {
+        assert!(should_skip_search_dir("Documents", true, 1));
+        assert!(should_skip_search_dir("Downloads", true, 1));
+        assert!(should_skip_search_dir("Desktop", true, 1));
+
+        assert!(!should_skip_search_dir("Documents", true, 2));
+        assert!(!should_skip_search_dir("Documents", false, 1));
+        assert!(!should_skip_search_dir("Downloads", false, 1));
+        assert!(should_skip_search_dir("Library", false, 1));
     }
 }

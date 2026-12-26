@@ -463,6 +463,8 @@ fn run_inference(
         completion_tokens: generated,
         tok_per_sec: generated as f32 / elapsed,
         cost_usd: None,
+        cached_prompt_tokens: None,
+        reasoning_tokens: None,
     });
     let _ = tx.blocking_send(StreamEvent::Done);
     Ok(())
@@ -988,62 +990,13 @@ fn push_parsed_tool_value(val: &serde_json::Value, calls: &mut Vec<ToolCall>, id
 }
 
 fn strip_think_blocks(text: &str) -> String {
-    let tags = [
-        ("<think>", "</think>"),
-        ("<thought>", "</thought>"),
-        ("<reasoning>", "</reasoning>"),
-        ("<|thought|>", "<|/thought|>"),
-    ];
-    let mut out = String::new();
-    let mut rest = text;
-    while !rest.is_empty() {
-        let lower = rest.to_ascii_lowercase();
-        let next = tags
-            .iter()
-            .filter_map(|(o, c)| lower.find(o).map(|pos| (pos, *o, *c)))
-            .min_by_key(|(pos, _, _)| *pos);
-        let Some((pos, open, close)) = next else {
-            out.push_str(rest);
-            break;
-        };
-        out.push_str(&rest[..pos]);
-        let after = &rest[pos + open.len()..];
-        let after_lower = after.to_ascii_lowercase();
-        if let Some(end_idx) = after_lower.find(close) {
-            rest = &after[end_idx + close.len()..];
-        } else {
-            break;
-        }
-    }
-    out
+    crate::tags::strip_think_tags(text)
 }
 
 fn is_inside_think(text: &str) -> bool {
-    let tags = [
-        ("<think>", "</think>"),
-        ("<thought>", "</thought>"),
-        ("<reasoning>", "</reasoning>"),
-        ("<|thought|>", "<|/thought|>"),
-    ];
-    let mut rest = text;
-    while !rest.is_empty() {
-        let lower = rest.to_ascii_lowercase();
-        let next = tags
-            .iter()
-            .filter_map(|(o, c)| lower.find(o).map(|pos| (pos, *o, *c)))
-            .min_by_key(|(pos, _, _)| *pos);
-        let Some((pos, open, close)) = next else {
-            return false;
-        };
-        let after = &rest[pos + open.len()..];
-        let after_lower = after.to_ascii_lowercase();
-        if let Some(end_idx) = after_lower.find(close) {
-            rest = &after[end_idx + close.len()..];
-        } else {
-            return true;
-        }
-    }
-    false
+    crate::tags::parse_think_tags(text, true)
+        .open_thought
+        .is_some()
 }
 
 pub fn parse_tool_calls(text: &str) -> Vec<ToolCall> {
