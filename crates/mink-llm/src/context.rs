@@ -31,15 +31,40 @@ pub fn compact_messages(messages: &[ChatMessage], max_tokens: usize) -> (Vec<Cha
     (out, stats.used_tokens)
 }
 
+fn estimate_tool_schema_tokens(tools: &[crate::types::ToolDefinition]) -> usize {
+    tools
+        .iter()
+        .map(|t| (t.name.len() + t.description.len() + t.parameters.to_string().len()) / 4 + 12)
+        .sum()
+}
+
+/// Like [`compact_messages`], also accounting for serialized tool definitions and
+/// stripping/truncating older active-turn history with a real target headroom so
+/// consecutive rounds do not thrash compaction near the context ceiling.
+pub fn compact_messages_detailed_with_tools(
+    messages: &[ChatMessage],
+    tools: &[crate::types::ToolDefinition],
+    max_tokens: usize,
+) -> (Vec<ChatMessage>, CompactStats) {
+    let tool_tokens = estimate_tool_schema_tokens(tools);
+    let effective_max = max_tokens.saturating_sub(tool_tokens).max(max_tokens / 2);
+    let (out, mut stats) = compact_messages_detailed(messages, effective_max);
+    stats.used_tokens += tool_tokens;
+    (out, stats)
+}
+
 /// Like [`compact_messages`], also reporting whether any trimming or dropping occurred.
 pub fn compact_messages_detailed(
     messages: &[ChatMessage],
     max_tokens: usize,
 ) -> (Vec<ChatMessage>, CompactStats) {
     let mut out = messages.to_vec();
-    let budget = (max_tokens * 85) / 100;
+    let trigger_budget = (max_tokens * 85) / 100;
+    // Target extra headroom once compaction triggers so the next round doesn't
+    // immediately compact again.
+    let target_budget = (max_tokens * 65) / 100;
     let mut used = estimate_messages_tokens(&out);
-    if used <= budget || out.len() <= 4 {
+    if used <= trigger_budget || out.len() <= 4 {
         return (
             out,
             CompactStats {
@@ -55,9 +80,9 @@ pub fn compact_messages_detailed(
         .unwrap_or_else(|| out.len().saturating_sub(4));
     let mut any_modified = false;
 
-    // Pass 1: Compact prior turns (strictly before active_turn_start), oldest-first, stopping once under budget.
+    // Pass 1: Compact prior turns (strictly before active_turn_start), oldest-first, stopping once under target_budget.
     for idx in 1..active_turn_start {
-        if used <= budget {
+        if used <= target_budget {
             break;
         }
         let mut modified = false;
@@ -82,7 +107,7 @@ pub fn compact_messages_detailed(
 
     // Pass 2: Drop oldest complete prior turns (strictly before active_turn_start).
     let mut dropped = false;
-    while used > budget && active_turn_start > 1 && out.len() > 5 {
+    while used > target_budget && active_turn_start > 1 && out.len() > 5 {
         out.remove(1);
         active_turn_start -= 1;
         while active_turn_start > 1 && out.len() > 2 && out[1].role == Role::Tool {
@@ -93,13 +118,20 @@ pub fn compact_messages_detailed(
         used = estimate_messages_tokens(&out);
     }
 
-    // Pass 3: Last resort if the single active turn alone still exceeds budget.
-    if used > budget {
-        let keep_recent = 10usize;
-        let end_active = out.len().saturating_sub(keep_recent);
-        if active_turn_start < end_active {
+    // Pass 3: Last resort if the single active turn alone still exceeds trigger_budget.
+    if used > target_budget {
+        // First strip <think> blocks and shrink large tool outputs across the active turn,
+        // keeping the most recent messages untouched when possible.
+        for keep_recent in [6usize, 2usize] {
+            if used <= target_budget {
+                break;
+            }
+            let end_active = out.len().saturating_sub(keep_recent);
+            if active_turn_start >= end_active {
+                continue;
+            }
             for idx in active_turn_start..end_active {
-                if used <= budget {
+                if used <= target_budget {
                     break;
                 }
                 let mut modified = false;
@@ -122,10 +154,18 @@ pub fn compact_messages_detailed(
                 }
             }
         }
-        while used > budget && out.len() > 5 {
-            out.remove(1);
-            while out.len() > 2 && out[1].role == Role::Tool {
-                out.remove(1);
+        // Only drop messages if still over budget after trimming think tags and tool outputs.
+        while used > target_budget && out.len() > 5 {
+            // Preserve system prompt (idx 0) and the user prompt if it is at idx 1 and we have
+            // a following assistant/tool message to drop instead.
+            let drop_idx = if out.len() > 6 && out[1].role == Role::User && active_turn_start == 1 {
+                2
+            } else {
+                1
+            };
+            out.remove(drop_idx);
+            while out.len() > drop_idx + 1 && out[drop_idx].role == Role::Tool {
+                out.remove(drop_idx);
             }
             dropped = true;
             used = estimate_messages_tokens(&out);
@@ -133,10 +173,12 @@ pub fn compact_messages_detailed(
     }
 
     if dropped && !out.is_empty() && out[0].role == Role::System {
-        out[0]
-            .content
-            .push_str("\n\n[Earlier conversation messages were compacted to fit the context window.]");
-        used = estimate_messages_tokens(&out);
+        let marker = "[Earlier conversation messages were compacted to fit the context window.]";
+        if !out[0].content.contains(marker) {
+            out[0].content.push_str("\n\n");
+            out[0].content.push_str(marker);
+            used = estimate_messages_tokens(&out);
+        }
     }
     (
         out,
@@ -145,4 +187,75 @@ pub fn compact_messages_detailed(
             compacted: any_modified || dropped,
         },
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn msg(role: Role, content: impl Into<String>) -> ChatMessage {
+        ChatMessage {
+            role,
+            content: content.into(),
+            tool_call_id: None,
+            tool_calls: vec![],
+        }
+    }
+
+    #[test]
+    fn compaction_frees_headroom_and_does_not_repeat_marker_or_thrash() {
+        let max_tokens = 2000;
+        let mut history = vec![
+            msg(Role::System, "System prompt"),
+            msg(Role::User, "Solve the task"),
+        ];
+        for i in 0..8 {
+            history.push(msg(
+                Role::Assistant,
+                format!("<think>{}</think>working {i}", "t".repeat(1200)),
+            ));
+            history.push(msg(
+                Role::Tool,
+                format!("output {i}: {}", "x".repeat(1400)),
+            ));
+        }
+
+        let (c1, s1) = compact_messages_detailed(&history, max_tokens);
+        assert!(s1.compacted);
+        assert!(
+            s1.used_tokens <= (max_tokens * 65) / 100 + 40,
+            "expected headroom <= ~65%, got {} / {}",
+            s1.used_tokens,
+            max_tokens
+        );
+        // Active user prompt stays intact when earlier assistant/tool turns can be dropped.
+        assert_eq!(c1[1].role, Role::User);
+        assert_eq!(c1[1].content, "Solve the task");
+
+        // Re-running compaction on the persisted compacted history must not thrash or duplicate marker.
+        let (c2, s2) = compact_messages_detailed(&c1, max_tokens);
+        assert!(!s2.compacted, "expected second compaction pass to be a no-op");
+        let marker = "[Earlier conversation messages were compacted to fit the context window.]";
+        assert!(c2[0].content.matches(marker).count() <= 1);
+    }
+
+    #[test]
+    fn compaction_accounts_for_tool_schema_tokens() {
+        let tool = crate::types::ToolDefinition {
+            name: "big_tool".into(),
+            description: "d".repeat(1200),
+            parameters: serde_json::json!({"type": "object", "properties": {"a": {"type": "string"}}}),
+        };
+        let mut history = vec![
+            msg(Role::System, "Sys"),
+            msg(Role::User, "Go"),
+        ];
+        for _ in 0..4 {
+            history.push(msg(Role::Assistant, "a".repeat(800)));
+            history.push(msg(Role::Tool, "o".repeat(800)));
+        }
+        let (_out, stats) = compact_messages_detailed_with_tools(&history, &[tool], 2000);
+        assert!(stats.compacted);
+        assert!(stats.used_tokens <= 2000, "used={}", stats.used_tokens);
+    }
 }

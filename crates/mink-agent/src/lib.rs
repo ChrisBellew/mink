@@ -5,8 +5,8 @@ use anyhow::Result;
 use chrono::Utc;
 use mink_index::{HybridIndex, codec};
 use mink_llm::{
-    ChatMessage, CompletionRequest, LlmProvider, Role, StreamEvent, ToolCall, compact_messages,
-    compact_messages_detailed, estimate_messages_tokens,
+    ChatMessage, CompletionRequest, LlmProvider, Role, StreamEvent, ToolCall,
+    compact_messages_detailed_with_tools, estimate_messages_tokens,
 };
 use mink_tools::{
     ApprovalDecision, PolicyContext, PolicyDecision, ToolContext, evaluate_policy,
@@ -558,7 +558,11 @@ async fn run_turn_loop_with_options(
             hit_round_limit = false;
             break;
         }
-        let (compacted, compact_stats) = compact_messages_detailed(&history, max_context_tokens);
+        let (compacted, compact_stats) =
+            compact_messages_detailed_with_tools(&history, &tools, max_context_tokens);
+        if compact_stats.compacted {
+            history = compacted.clone();
+        }
         let used_tokens = compact_stats.used_tokens;
         thread.meta.context_used = Some(used_tokens);
         thread.meta.context_max = Some(max_context_tokens);
@@ -1164,7 +1168,7 @@ async fn run_turn_loop_with_options(
             tool_call_id: None,
             tool_calls: vec![],
         });
-        let (compacted, _) = compact_messages(&history, max_context_tokens);
+        let (compacted, _) = compact_messages_detailed_with_tools(&history, &[], max_context_tokens);
         let _ = event_tx.send(AgentEvent::RoundStarted {
             thread_id: thread_id.clone(),
         });

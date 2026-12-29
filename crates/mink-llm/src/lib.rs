@@ -25,8 +25,8 @@ pub use experimental_catalog::{
     ExpCloudModel, ExpLocalModel, ExperimentalCatalog, discover_experimental_catalog,
 };
 pub use context::{
-    CompactStats, compact_messages, compact_messages_detailed, estimate_messages_tokens,
-    estimate_tokens,
+    CompactStats, compact_messages, compact_messages_detailed,
+    compact_messages_detailed_with_tools, estimate_messages_tokens, estimate_tokens,
 };
 pub use llama_local::{
     ChatFormat, GgufHeaderMeta, LlamaEmbedder, LocalLlamaEngine, StreamNormalizer,
