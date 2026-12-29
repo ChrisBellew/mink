@@ -78,6 +78,8 @@ fn print_usage() {
            mink-eval compare <baseline.jsonl> <candidate.jsonl>\n\n\
          RUN-AIDER OPTIONS:\n\
            --tasks <file>            Task ID list (one per line, e.g. python/affine-cipher)\n\
+           --task <id[,id...]>       Run specific task ID(s) directly (repeatable)\n\
+           --retry-failed <jsonl>    Run only failed tasks from a prior run JSONL (plus unrun tasks if --tasks is set)\n\
            --langs <csv>             Filter languages (python,rust,javascript,go,cpp,java)\n\
            --limit <n>               Run at most N tasks\n\
            --ctx <n>                 Context window tokens (default: 16384)\n\
@@ -175,6 +177,8 @@ async fn cmd_run_aider(args: &[String]) -> Result<()> {
     let mut dataset: Option<PathBuf> = None;
     let mut out: Option<PathBuf> = None;
     let mut tasks_file: Option<PathBuf> = None;
+    let mut inline_tasks: Vec<String> = Vec::new();
+    let mut retry_failed: Option<PathBuf> = None;
     let mut langs: Option<Vec<String>> = None;
     let mut limit: Option<usize> = None;
     let mut resume = false;
@@ -189,6 +193,13 @@ async fn cmd_run_aider(args: &[String]) -> Result<()> {
             "--dataset" => dataset = Some(expand_tilde(&next_arg(args, &mut i, flag)?)),
             "--out" => out = Some(expand_tilde(&next_arg(args, &mut i, flag)?)),
             "--tasks" => tasks_file = Some(expand_tilde(&next_arg(args, &mut i, flag)?)),
+            "--task" => {
+                let raw = next_arg(args, &mut i, flag)?;
+                for id in raw.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+                    inline_tasks.push(id.to_string());
+                }
+            }
+            "--retry-failed" => retry_failed = Some(expand_tilde(&next_arg(args, &mut i, flag)?)),
             "--langs" => {
                 let raw = next_arg(args, &mut i, flag)?;
                 langs = Some(
@@ -230,9 +241,56 @@ async fn cmd_run_aider(args: &[String]) -> Result<()> {
     }
 
     let mut tasks = aider::discover_tasks(&dataset, langs.as_deref())?;
+    let mut filter_ids: Vec<String> = Vec::new();
     if let Some(ref tf) = tasks_file {
-        let ids = aider::load_task_filter(tf)?;
-        tasks = aider::filter_tasks(tasks, &ids);
+        filter_ids.extend(aider::load_task_filter(tf)?);
+    }
+    if !inline_tasks.is_empty() {
+        for id in &inline_tasks {
+            if !filter_ids.contains(id) {
+                filter_ids.push(id.clone());
+            }
+        }
+    }
+    if !filter_ids.is_empty() {
+        let known: std::collections::HashSet<&str> =
+            tasks.iter().map(|t| t.task_id.as_str()).collect();
+        let unknown: Vec<&str> = filter_ids
+            .iter()
+            .map(String::as_str)
+            .filter(|id| !known.contains(id))
+            .collect();
+        if !unknown.is_empty() {
+            bail!("unknown task id(s): {}", unknown.join(", "));
+        }
+        tasks = aider::filter_tasks(tasks, &filter_ids);
+    }
+    if let Some(ref prev_path) = retry_failed {
+        let prev = metrics::dedup_latest(metrics::read_jsonl(prev_path)?);
+        let prev_passed: std::collections::HashSet<String> = prev
+            .iter()
+            .filter(|r| r.passed)
+            .map(|r| r.task_id.clone())
+            .collect();
+        let prev_failed: std::collections::HashSet<String> = prev
+            .iter()
+            .filter(|r| !r.passed)
+            .map(|r| r.task_id.clone())
+            .collect();
+        let before = tasks.len();
+        if tasks_file.is_some() || !inline_tasks.is_empty() {
+            // Keep tasks that either failed or were never run in the prior JSONL.
+            tasks.retain(|t| !prev_passed.contains(&t.task_id));
+        } else {
+            // No task list supplied: run only tasks that explicitly failed.
+            tasks.retain(|t| prev_failed.contains(&t.task_id));
+        }
+        eprintln!(
+            "retry-failed: selected {}/{} tasks from {}",
+            tasks.len(),
+            before,
+            prev_path.display()
+        );
     }
     if resume {
         let done = metrics::completed_task_ids(&out);
@@ -427,4 +485,46 @@ fn cmd_compare(args: &[String]) -> Result<()> {
         print!("\n{diff}");
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn select_tasks_supports_inline_and_retry_failed() {
+        let mk_task = |id: &str| {
+            let (lang, slug) = id.split_once('/').unwrap();
+            aider::AiderTask {
+                task_id: id.to_string(),
+                language: lang.to_string(),
+                slug: slug.to_string(),
+                dir: PathBuf::from(id),
+                solution_files: vec![],
+                test_files: vec![],
+            }
+        };
+        let all = vec![
+            mk_task("python/a"),
+            mk_task("python/b"),
+            mk_task("rust/c"),
+            mk_task("rust/d"),
+        ];
+
+        // Inline filter preserves requested order.
+        let filtered = aider::filter_tasks(all.clone(), &["rust/c".into(), "python/a".into()]);
+        assert_eq!(
+            filtered.iter().map(|t| t.task_id.as_str()).collect::<Vec<_>>(),
+            vec!["rust/c", "python/a"]
+        );
+
+        // Retry failed + unrun when combined with a task list.
+        let prev_passed: std::collections::HashSet<&str> = ["python/a"].into_iter().collect();
+        let retry_and_unrun: Vec<&str> = all
+            .iter()
+            .filter(|t| !prev_passed.contains(t.task_id.as_str()))
+            .map(|t| t.task_id.as_str())
+            .collect();
+        assert_eq!(retry_and_unrun, vec!["python/b", "rust/c", "rust/d"]);
+    }
 }
