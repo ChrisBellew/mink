@@ -1729,6 +1729,19 @@ vm.runInContext(`
   if (!plainLive.includes('trace-summary-line static') || !plainLive.includes('Responded') || plainLive.includes('trace-caret')) {
     throw new Error('plain live trace should render static Responded header with no caret: ' + plainLive);
   }
+  const tricky = ['# ', '## ', '### ', '#### ', '- ', '1. ', '> ', '| a | b |', 'foo \`<think>\` bar'];
+  for (const s of tricky) {
+    renderMarkdown(s);
+  }
+  const sampleMd = 'Done!\\n\\n### 1. Title\\n- item\\n\\n| A | B |\\n|---|---|\\n| 1 | 2 |\\n\\nUse \`<think>\` safely.';
+  for (let n = 1; n <= sampleMd.length; n++) {
+    const sp = splitThinking(sampleMd.slice(0, n));
+    renderMarkdown(sp.answer);
+  }
+  const fullSp = splitThinking(sampleMd);
+  if (fullSp.isThinking || !fullSp.answer.includes('\`<think>\`')) {
+    throw new Error('splitThinking truncated backticked <think>: ' + JSON.stringify(fullSp));
+  }
 `, ctx, { filename: 'ui_trace_conformance_assertions.js' });
 "#;
 
@@ -1759,6 +1772,264 @@ vm.runInContext(`
         let stderr = String::from_utf8_lossy(&output.stderr);
         let stdout = String::from_utf8_lossy(&output.stdout);
         return Err(format!("UI trace conformance failed:\n{stdout}\n{stderr}"));
+    }
+    Ok(())
+}
+
+#[derive(Clone)]
+struct ScriptedFaultProvider {
+    name: String,
+    mode: &'static str,
+    calls: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl ScriptedFaultProvider {
+    fn new(mode: &'static str) -> Self {
+        Self {
+            name: format!("fault-{mode}"),
+            mode,
+            calls: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+        }
+    }
+}
+
+impl LlmProvider for ScriptedFaultProvider {
+    fn model_name(&self) -> String {
+        self.name.clone()
+    }
+
+    fn stream_completion(
+        &self,
+        req: CompletionRequest,
+    ) -> std::pin::Pin<
+        Box<
+            dyn std::future::Future<
+                    Output = anyhow::Result<tokio::sync::mpsc::Receiver<StreamEvent>>,
+                > + Send
+                + '_,
+        >,
+    > {
+        let mode = self.mode;
+        let idx = self
+            .calls
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let target_path = req
+            .messages
+            .iter()
+            .find(|m| m.role == mink_llm::Role::User)
+            .and_then(|m| {
+                m.content
+                    .split_whitespace()
+                    .find(|w| w.ends_with(".rs"))
+                    .map(|w| w.trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '/' && c != '.' && c != '_' && c != '-').to_string())
+            })
+            .unwrap_or_else(|| "src/lib.rs".to_string());
+        Box::pin(async move {
+            let (tx, rx) = tokio::sync::mpsc::channel(32);
+            tokio::spawn(async move {
+                match (mode, idx) {
+                    (_, 0) => {
+                        let _ = tx
+                            .send(StreamEvent::TextDelta("Checking the file first.".into()))
+                            .await;
+                        let _ = tx
+                            .send(StreamEvent::ToolCall(mink_llm::ToolCall {
+                                id: "fault_tc_1".into(),
+                                name: "read_file".into(),
+                                arguments: serde_json::json!({ "path": target_path }).to_string(),
+                            }))
+                            .await;
+                        let _ = tx.send(StreamEvent::Done).await;
+                    }
+                    ("empty_recover", 1) | ("empty_fail", 1) | ("empty_fail", 2) => {
+                        let _ = tx
+                            .send(StreamEvent::Usage {
+                                prompt_tokens: 11_000,
+                                completion_tokens: 42,
+                                tok_per_sec: 20.0,
+                                cost_usd: Some(0.04),
+                                cached_prompt_tokens: Some(2_900),
+                                reasoning_tokens: Some(42),
+                            })
+                            .await;
+                        let _ = tx.send(StreamEvent::Done).await;
+                    }
+                    ("empty_recover", 2) => {
+                        let _ = tx
+                            .send(StreamEvent::TextDelta(
+                                "Recovered after empty round: READY_AFTER_EMPTY.".into(),
+                            ))
+                            .await;
+                        let _ = tx.send(StreamEvent::Done).await;
+                    }
+                    ("stream_error_retry", 1) => {
+                        let _ = tx
+                            .send(StreamEvent::Error(
+                                "OpenRouter stream ended with error (upstream_timeout)".into(),
+                            ))
+                            .await;
+                    }
+                    ("stream_error_retry", 2) => {
+                        let _ = tx
+                            .send(StreamEvent::TextDelta(
+                                "Recovered after stream error: READY_AFTER_ERR.".into(),
+                            ))
+                            .await;
+                        let _ = tx.send(StreamEvent::Done).await;
+                    }
+                    ("stream_timeout_retry", 1) => {
+                        let _ = tx
+                            .send(StreamEvent::Error(
+                                "OpenRouter stream timed out waiting for data".into(),
+                            ))
+                            .await;
+                    }
+                    ("stream_timeout_retry", 2) => {
+                        let _ = tx
+                            .send(StreamEvent::TextDelta(
+                                "Recovered after stream timeout: READY_AFTER_TIMEOUT.".into(),
+                            ))
+                            .await;
+                        let _ = tx.send(StreamEvent::Done).await;
+                    }
+                    _ => {
+                        let _ = tx.send(StreamEvent::Done).await;
+                    }
+                }
+            });
+            Ok(rx)
+        })
+    }
+}
+
+async fn scenario_empty_post_tool_round_recovers() -> Result<(), String> {
+    let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let path = dir.path().join("sample.rs");
+    std::fs::write(&path, "pub fn alpha() -> i32 { 42 }\n").map_err(|e| e.to_string())?;
+    let provider: Arc<dyn LlmProvider> = Arc::new(ScriptedFaultProvider::new("empty_recover"));
+    let prompt = format!("Read {} and summarize it.", path.display());
+    let rec = run_turn_scenario(
+        provider,
+        TurnScenarioOpts {
+            prompt,
+            auto_approve: true,
+            ..Default::default()
+        },
+    )
+    .await?;
+    check_common_invariants(
+        rec.active_timeline(),
+        rec.final_thread.as_ref(),
+        rec.error.as_deref(),
+        true,
+    )?;
+    let last = rec.last();
+    if !last.response_text.contains("READY_AFTER_EMPTY") {
+        return Err(format!(
+            "expected READY_AFTER_EMPTY, got {:?}",
+            last.response_text
+        ));
+    }
+    if total_tool_calls(last) < 1 {
+        return Err("expected at least 1 tool call".into());
+    }
+    Ok(())
+}
+
+async fn scenario_repeated_empty_post_tool_round_errors_not_silent() -> Result<(), String> {
+    let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let path = dir.path().join("sample.rs");
+    std::fs::write(&path, "pub fn beta() -> i32 { 7 }\n").map_err(|e| e.to_string())?;
+    let provider: Arc<dyn LlmProvider> = Arc::new(ScriptedFaultProvider::new("empty_fail"));
+    let prompt = format!("Read {} and summarize it.", path.display());
+    let rec = run_turn_scenario(
+        provider,
+        TurnScenarioOpts {
+            prompt,
+            auto_approve: true,
+            ..Default::default()
+        },
+    )
+    .await?;
+    let last = rec.last();
+    if last.phase != TurnPhase::Error || last.error.is_none() {
+        return Err(format!(
+            "expected TurnPhase::Error with error message, got phase={:?} err={:?}",
+            last.phase, last.error
+        ));
+    }
+    if total_tool_calls(last) < 1 {
+        return Err("expected Round 1 tool call to be preserved on error".into());
+    }
+    Ok(())
+}
+
+async fn scenario_stream_finish_error_retries_and_recovers() -> Result<(), String> {
+    let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let path = dir.path().join("sample.rs");
+    std::fs::write(&path, "pub fn gamma() -> i32 { 9 }\n").map_err(|e| e.to_string())?;
+    let provider: Arc<dyn LlmProvider> =
+        Arc::new(ScriptedFaultProvider::new("stream_error_retry"));
+    let prompt = format!("Read {} and summarize it.", path.display());
+    let rec = run_turn_scenario(
+        provider,
+        TurnScenarioOpts {
+            prompt,
+            auto_approve: true,
+            ..Default::default()
+        },
+    )
+    .await?;
+    check_common_invariants(
+        rec.active_timeline(),
+        rec.final_thread.as_ref(),
+        rec.error.as_deref(),
+        true,
+    )?;
+    let last = rec.last();
+    if !last.response_text.contains("READY_AFTER_ERR") {
+        return Err(format!(
+            "expected READY_AFTER_ERR, got {:?}",
+            last.response_text
+        ));
+    }
+    if total_tool_calls(last) < 1 {
+        return Err("expected at least 1 tool call".into());
+    }
+    Ok(())
+}
+
+async fn scenario_stream_timeout_retries_and_recovers() -> Result<(), String> {
+    let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let path = dir.path().join("sample.rs");
+    std::fs::write(&path, "pub fn delta() -> i32 { 11 }\n").map_err(|e| e.to_string())?;
+    let provider: Arc<dyn LlmProvider> =
+        Arc::new(ScriptedFaultProvider::new("stream_timeout_retry"));
+    let prompt = format!("Read {} and summarize it.", path.display());
+    let rec = run_turn_scenario(
+        provider,
+        TurnScenarioOpts {
+            prompt,
+            auto_approve: true,
+            ..Default::default()
+        },
+    )
+    .await?;
+    check_common_invariants(
+        rec.active_timeline(),
+        rec.final_thread.as_ref(),
+        rec.error.as_deref(),
+        true,
+    )?;
+    let last = rec.last();
+    if !last.response_text.contains("READY_AFTER_TIMEOUT") {
+        return Err(format!(
+            "expected READY_AFTER_TIMEOUT, got {:?}",
+            last.response_text
+        ));
+    }
+    if total_tool_calls(last) < 1 {
+        return Err("expected at least 1 tool call".into());
     }
     Ok(())
 }
@@ -1809,6 +2080,18 @@ async fn offline_presenter_conformance() {
     scenario_cancel_cleanly(provider)
         .await
         .expect("cancel_cleanly failed");
+    scenario_empty_post_tool_round_recovers()
+        .await
+        .expect("empty_post_tool_round_recovers failed");
+    scenario_repeated_empty_post_tool_round_errors_not_silent()
+        .await
+        .expect("repeated_empty_post_tool_round_errors_not_silent failed");
+    scenario_stream_finish_error_retries_and_recovers()
+        .await
+        .expect("stream_finish_error_retries_and_recovers failed");
+    scenario_stream_timeout_retries_and_recovers()
+        .await
+        .expect("stream_timeout_retries_and_recovers failed");
 
     // Verify the real UI script renders live thought + tool traces without throwing,
     // persists inner trace expansion state across re-renders, and renders saved traces.

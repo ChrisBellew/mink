@@ -7,7 +7,8 @@ use mink_llm::{
     AA_INDEX_URL, AA_INDEX_VERSION, AnthropicProvider, CloudModelChoice, DL_CANCEL, DL_PAUSE,
     DL_RUNNING, DownloadOutcome, HardwareBudget, LlmProvider, LocalLlamaEngine, LocalModelChoice,
     OpenAiProvider, ProviderBalance, compute_hardware_budget, discover_cloud_catalog,
-    discover_local_models_with_status, download_gguf, download_model, fetch_openrouter_balance,
+    discover_experimental_catalog, discover_local_models_with_status, download_gguf,
+    download_model, fetch_openrouter_balance,
     list_local_ggufs, list_partial_downloads, local_model_choices, recommended_chat_model,
     recommended_embed_model, run_openrouter_oauth, select_cloud_choices, system_chip_brand,
     system_ram_gb,
@@ -76,6 +77,11 @@ enum UiCommand {
     OpenFolderFinder { path: String },
     SaveDraft { thread_id: String, text: String },
     SendMessage { text: String },
+    EditMessage {
+        thread_id: String,
+        message_index: usize,
+        text: String,
+    },
     RemoveQueued { thread_id: String, index: usize },
     SteerNow { thread_id: String, index: usize },
     StopGeneration,
@@ -93,6 +99,7 @@ enum UiCommand {
     CompleteCloudSetup { api_key: String, model: String },
     ToggleAutoApprove { auto_approve: bool },
     RerunSetup,
+    LoadExperimentalCatalog,
     SelectLocalModel { filename: String },
     SwitchProvider { provider: String },
     SaveOpenai { api_key: String, model: String },
@@ -106,6 +113,7 @@ enum UiCommand {
     CopyImageToClipboard { path: String },
     SaveImageAs { path: String },
     OpenMediaInBrowser { path: String },
+    SyncState,
 }
 
 fn compact_turn_view_for_ipc(view: &TurnView) -> TurnView {
@@ -143,10 +151,156 @@ fn compact_turn_view_for_ipc(view: &TurnView) -> TurnView {
     out
 }
 
+fn compact_tool_record_for_ipc(
+    call: &mut mink_vault::ToolCallRecord,
+    max_arg_chars: usize,
+    max_out_chars: usize,
+    remaining_out_budget: &mut usize,
+) {
+    if call.arguments.len() > max_arg_chars {
+        let mut cut: String = call.arguments.chars().take(max_arg_chars).collect();
+        cut.push_str("\n...[truncated]");
+        call.arguments = cut;
+    }
+    if let Some(ref text) = call.output {
+        if *remaining_out_budget == 0 {
+            call.output = Some("[omitted for compact view]".to_string());
+        } else {
+            let cap = max_out_chars.min(*remaining_out_budget);
+            if text.len() > cap {
+                let mut cut: String = text.chars().take(cap).collect();
+                cut.push_str("\n...[truncated]");
+                *remaining_out_budget = 0;
+                call.output = Some(cut);
+            } else {
+                *remaining_out_budget = remaining_out_budget.saturating_sub(text.len());
+            }
+        }
+    }
+}
+
+fn compact_messages_for_ipc(messages: &[mink_vault::Message]) -> Vec<mink_vault::Message> {
+    const MAX_ARG_CHARS: usize = 1500;
+    const MAX_OUT_CHARS: usize = 3000;
+    const MAX_TOTAL_OUT_BYTES: usize = 80_000;
+    let mut out = messages.to_vec();
+    let mut remaining_out_budget = MAX_TOTAL_OUT_BYTES;
+    for msg in out.iter_mut().rev() {
+        if !msg.steps.is_empty() {
+            msg.tool_calls.clear();
+            for step in msg.steps.iter_mut().rev() {
+                if let mink_vault::TurnStep::ToolGroup { calls } = step {
+                    for call in calls.iter_mut().rev() {
+                        compact_tool_record_for_ipc(
+                            call,
+                            MAX_ARG_CHARS,
+                            MAX_OUT_CHARS,
+                            &mut remaining_out_budget,
+                        );
+                    }
+                }
+            }
+        } else {
+            for call in msg.tool_calls.iter_mut().rev() {
+                compact_tool_record_for_ipc(
+                    call,
+                    MAX_ARG_CHARS,
+                    MAX_OUT_CHARS,
+                    &mut remaining_out_budget,
+                );
+            }
+        }
+    }
+    out
+}
+
+fn send_sync_state(state: &Arc<Mutex<AppState>>, proxy: &EventLoopProxy<UserEvent>) {
+    let payload = {
+        let st = match state.lock() {
+            Ok(g) => g,
+            Err(_) => return,
+        };
+        json!({
+            "type": "sync_state",
+            "active_thread": st.active_thread.as_ref().map(|t| json!({
+                "meta": t.meta,
+                "messages": compact_messages_for_ipc(&t.messages),
+            })),
+            "threads": st.vault.list_threads().unwrap_or_default(),
+            "running_threads": st.turn_presenters.keys().map(|k| (k.clone(), true)).collect::<HashMap<_, _>>(),
+            "turn_views": st.turn_presenters.iter().map(|(k, v)| (k.clone(), compact_turn_view_for_ipc(v.view()))).collect::<HashMap<_, _>>(),
+        })
+    };
+    send_js(proxy, payload);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use mink_vault::{ToolCallRecord, TurnStep};
+
+    #[test]
+    fn compact_messages_for_ipc_dedups_tool_calls_and_caps_total_budget() {
+        let big = "x".repeat(50_000);
+        let mk_tc = |id: &str| ToolCallRecord {
+            id: id.into(),
+            name: "read_file".into(),
+            arguments: "a".repeat(2500),
+            output: Some(big.clone()),
+            is_error: false,
+        };
+        let msgs = vec![
+            mink_vault::Message {
+                role: mink_vault::MessageRole::Assistant,
+                content: "old".into(),
+                timestamp: chrono::Utc::now(),
+                tool_calls: vec![mk_tc("1"), mk_tc("2")],
+                thinking_ms: None,
+                duration_ms: None,
+                steps: vec![TurnStep::ToolGroup {
+                    calls: vec![mk_tc("1"), mk_tc("2")],
+                }],
+                media: vec![],
+                todos: vec![],
+                cost_usd: None,
+                cost_estimated: None,
+                prompt_tokens: None,
+                completion_tokens: None,
+                cached_prompt_tokens: None,
+                reasoning_tokens: None,
+                cost_breakdown: None,
+            },
+            mink_vault::Message {
+                role: mink_vault::MessageRole::Assistant,
+                content: "new".into(),
+                timestamp: chrono::Utc::now(),
+                tool_calls: vec![mk_tc("3")],
+                thinking_ms: None,
+                duration_ms: None,
+                steps: vec![TurnStep::ToolGroup {
+                    calls: vec![mk_tc("3")],
+                }],
+                media: vec![],
+                todos: vec![],
+                cost_usd: None,
+                cost_estimated: None,
+                prompt_tokens: None,
+                completion_tokens: None,
+                cached_prompt_tokens: None,
+                reasoning_tokens: None,
+                cost_breakdown: None,
+            },
+        ];
+        let compacted = compact_messages_for_ipc(&msgs);
+        assert!(compacted[0].tool_calls.is_empty());
+        assert!(compacted[1].tool_calls.is_empty());
+        if let TurnStep::ToolGroup { calls } = &compacted[1].steps[0] {
+            assert!(calls[0].arguments.ends_with("...[truncated]"));
+            assert!(calls[0].output.as_deref().unwrap().len() < 3100);
+        } else {
+            panic!("expected ToolGroup");
+        }
+    }
 
     #[test]
     fn apply_cost_breakdown_rates_scales_to_provider_total() {
@@ -429,7 +583,7 @@ impl AppState {
         let active = self.active_thread.as_ref().map(|t| {
             json!({
                 "meta": t.meta,
-                "messages": t.messages,
+                "messages": compact_messages_for_ipc(&t.messages),
             })
         });
         json!({
@@ -1154,7 +1308,7 @@ fn main() {
                                 json!({
                                     "type": "turn_steered",
                                     "thread_id": thread_id,
-                                    "thread": { "meta": thread.meta, "messages": thread.messages },
+                                    "thread": { "meta": thread.meta, "messages": compact_messages_for_ipc(&thread.messages) },
                                     "threads": threads,
                                     "queued": queued,
                                     "view": view,
@@ -1277,7 +1431,7 @@ fn main() {
                             &proxy_ev,
                             json!({
                                 "type": "turn_finished",
-                                "thread": { "meta": thread.meta, "messages": thread.messages },
+                                "thread": { "meta": thread.meta, "messages": compact_messages_for_ipc(&thread.messages) },
                                 "threads": threads,
                             }),
                         );
@@ -1298,7 +1452,7 @@ fn main() {
                                     json!({
                                         "type": "turn_started",
                                         "thread_id": thread_id,
-                                        "thread": { "meta": meta_preview, "messages": existing_msgs },
+                                        "thread": { "meta": meta_preview, "messages": compact_messages_for_ipc(&existing_msgs) },
                                         "user_message": {
                                             "role": "user",
                                             "content": next_text,
@@ -1333,7 +1487,7 @@ fn main() {
                         };
                         let mut payload = json!({ "type": "turn_error", "thread_id": thread_id, "error": error });
                         if let Some(t) = reloaded {
-                            payload["thread"] = json!({ "meta": t.meta, "messages": t.messages });
+                            payload["thread"] = json!({ "meta": t.meta, "messages": compact_messages_for_ipc(&t.messages) });
                         }
                         send_js(&proxy_ev, payload);
                         spawn_balance_refresh(state_ev.clone(), proxy_ev.clone());
@@ -1465,6 +1619,7 @@ fn main() {
         .build(&window)
         .expect("failed to build webview");
 
+    let mut last_unfocused_at: Option<std::time::Instant> = None;
     event_loop.run(move |event, _, control_flow| {
         *control_flow = ControlFlow::Wait;
         match event {
@@ -1478,6 +1633,16 @@ fn main() {
             } => {
                 if let Ok(mut st) = state.lock() {
                     st.window_focused = focused;
+                }
+                if focused {
+                    if last_unfocused_at
+                        .take()
+                        .is_some_and(|t| t.elapsed() >= std::time::Duration::from_secs(15))
+                    {
+                        send_sync_state(&state, &proxy);
+                    }
+                } else {
+                    last_unfocused_at = Some(std::time::Instant::now());
                 }
             }
             Event::UserEvent(UserEvent::JsEvent(val)) => {
@@ -1643,6 +1808,7 @@ fn handle_command(cmd: UiCommand, state: &Arc<Mutex<AppState>>, proxy: &EventLoo
                 }
             }
         }
+        UiCommand::SyncState => send_sync_state(state, proxy),
         UiCommand::SaveImageAs { path } => {
             let rel = path.trim_start_matches("media/");
             if !rel.is_empty() && !rel.contains("..") && !rel.contains('/') && !rel.contains('\\') {
@@ -2075,7 +2241,7 @@ return out"#;
                     json!({
                         "type": "turn_started",
                         "thread_id": tid,
-                        "thread": { "meta": meta_preview, "messages": existing_msgs },
+                        "thread": { "meta": meta_preview, "messages": compact_messages_for_ipc(&existing_msgs) },
                         "user_message": {
                             "role": "user",
                             "content": text,
@@ -2087,6 +2253,88 @@ return out"#;
                     }),
                 );
             }
+        }
+        UiCommand::EditMessage {
+            thread_id,
+            message_index,
+            text,
+        } => {
+            let trimmed = text.trim();
+            if trimmed.is_empty() {
+                return;
+            }
+            let mut st = state.lock().unwrap();
+            let Some(provider) = st.active_provider() else {
+                return;
+            };
+            if st.agent.is_running(&thread_id) {
+                return;
+            }
+            let Some(mut thread) = st
+                .active_thread
+                .as_ref()
+                .filter(|t| t.meta.id == thread_id)
+                .cloned()
+            else {
+                return;
+            };
+            if message_index >= thread.messages.len()
+                || thread.messages[message_index].role != mink_vault::MessageRole::User
+            {
+                return;
+            }
+            thread.messages.truncate(message_index);
+            if thread
+                .meta
+                .compact_upto
+                .is_some_and(|upto| upto > message_index)
+            {
+                thread.meta.compact_summary = None;
+                thread.meta.compact_upto = None;
+            }
+            thread.meta.context_used = None;
+            let _ = st.vault.save_thread(&mut thread);
+            st.active_thread = Some(thread.clone());
+
+            let ctx_tokens = if st.config.provider == ProviderKind::Cloud {
+                st.config.context_tokens.max(128_000)
+            } else {
+                st.config.context_tokens
+            };
+            let tx = st.event_tx.clone();
+            let meta_preview = thread.meta.clone();
+            let existing_msgs = thread.messages.clone();
+            let threads = st.vault.list_threads().unwrap_or_default();
+            let presenter = TurnPresenter::new(thread_id.clone());
+            let view = presenter.view().clone();
+            st.turn_presenters.insert(thread_id.clone(), presenter);
+            {
+                let _guard = st.rt.enter();
+                st.agent.spawn_turn(
+                    thread,
+                    trimmed.to_string(),
+                    provider,
+                    ctx_tokens,
+                    tx,
+                );
+            }
+            send_js(
+                proxy,
+                json!({
+                    "type": "turn_started",
+                    "thread_id": thread_id,
+                    "thread": { "meta": meta_preview, "messages": compact_messages_for_ipc(&existing_msgs) },
+                    "replace_messages": true,
+                    "user_message": {
+                        "role": "user",
+                        "content": trimmed,
+                        "timestamp": chrono::Utc::now().to_rfc3339(),
+                        "tool_calls": [],
+                    },
+                    "threads": threads,
+                    "view": view,
+                }),
+            );
         }
         UiCommand::RemoveQueued { thread_id, index } => {
             let st = state.lock().unwrap();
@@ -2139,7 +2387,7 @@ return out"#;
                             json!({
                                 "type": "turn_started",
                                 "thread_id": thread_id,
-                                "thread": { "meta": meta_preview, "messages": existing_msgs },
+                                "thread": { "meta": meta_preview, "messages": compact_messages_for_ipc(&existing_msgs) },
                                 "user_message": {
                                     "role": "user",
                                     "content": text,
@@ -2656,6 +2904,28 @@ return out"#;
             let _ = st.vault.save_config(&st.config);
             let snap = st.snapshot_json();
             send_js(proxy, json!({ "type": "init", "state": snap }));
+        }
+        UiCommand::LoadExperimentalCatalog => {
+            let (rt, max_bytes) = {
+                let st = state.lock().unwrap();
+                (st.rt.clone(), st.budget.max_model_bytes)
+            };
+            let proxy_exp = proxy.clone();
+            send_js(
+                proxy,
+                json!({ "type": "experimental_catalog_loading", "loading": true }),
+            );
+            rt.spawn(async move {
+                let catalog = discover_experimental_catalog(max_bytes).await;
+                send_js(
+                    &proxy_exp,
+                    json!({
+                        "type": "experimental_catalog_loaded",
+                        "loading": false,
+                        "catalog": catalog,
+                    }),
+                );
+            });
         }
         UiCommand::SelectLocalModel { filename } => {
             let mut st = state.lock().unwrap();

@@ -24,7 +24,16 @@ static LLAMA_BACKEND: OnceLock<Result<LlamaBackend, String>> = OnceLock::new();
 
 fn shared_backend() -> Result<&'static LlamaBackend> {
     LLAMA_BACKEND
-        .get_or_init(|| LlamaBackend::init().map_err(|e| e.to_string()))
+        .get_or_init(|| {
+            let mut backend = LlamaBackend::init().map_err(|e| e.to_string())?;
+            let verbose = std::env::var("MINK_LLAMA_LOGS")
+                .map(|v| matches!(v.as_str(), "1" | "true" | "TRUE" | "yes" | "YES"))
+                .unwrap_or(false);
+            if !verbose {
+                backend.void_logs();
+            }
+            Ok(backend)
+        })
         .as_ref()
         .map_err(|e| anyhow::anyhow!("failed to init llama.cpp backend: {e}"))
 }
@@ -309,11 +318,16 @@ fn run_inference(
         }
     }
 
-    let mut sampler = LlamaSampler::chain_simple([
-        LlamaSampler::temp(req.temperature),
-        LlamaSampler::top_p(0.95, 1),
-        LlamaSampler::dist(42),
-    ]);
+    let mut sampler = if req.temperature <= 0.0 {
+        LlamaSampler::greedy()
+    } else {
+        LlamaSampler::chain_simple([
+            LlamaSampler::top_k(40),
+            LlamaSampler::top_p(0.95, 1),
+            LlamaSampler::temp(req.temperature),
+            LlamaSampler::dist(42),
+        ])
+    };
 
     let start = Instant::now();
     let mut n_cur = tokens.len() as i32;
@@ -324,7 +338,8 @@ fn run_inference(
     let mut tool_buf = String::new();
     let mut pending_buf = String::new();
     let mut utf8_buf: Vec<u8> = Vec::new();
-    let mut normalizer = StreamNormalizer::new(chat_format);
+    let allowed_names: Vec<&str> = req.tools.iter().map(|t| t.name.as_str()).collect();
+    let mut normalizer = StreamNormalizer::new_with_tools(chat_format, &allowed_names);
     let include_special = matches!(chat_format, ChatFormat::Muse | ChatFormat::Gemma4);
 
     for _ in 0..req.max_tokens {
@@ -463,7 +478,7 @@ fn run_inference(
         completion_tokens: generated,
         tok_per_sec: generated as f32 / elapsed,
         cost_usd: None,
-        cached_prompt_tokens: None,
+        cached_prompt_tokens: Some(start_pos),
         reasoning_tokens: None,
     });
     let _ = tx.blocking_send(StreamEvent::Done);
@@ -556,45 +571,227 @@ fn append_assistant_tool_calls(out: &mut String, m: &ChatMessage) {
     }
 }
 
+fn muse_escape(s: &str) -> String {
+    s.replace("<|", "< |")
+        .replace("<image>", "< image>")
+        .replace("<video>", "< video>")
+}
+
+fn muse_escape_header(s: &str) -> String {
+    muse_escape(s).replace(['\r', '\n'], " ")
+}
+
+fn muse_escape_attr(s: &str) -> String {
+    muse_escape_header(s)
+        .replace('&', "&amp;")
+        .replace('"', "&quot;")
+        .replace('\'', "&#39;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
+
+fn render_muse_tool_defs(tools: &[ToolDefinition]) -> String {
+    let mut out = String::from(
+        "In this environment you have access to a set of tools you can use to answer the user's question.\n\n\
+You can invoke a function by writing a \"<atem:function_calls>\" block like the following:\n\
+<atem:function_calls>\n\
+<atem:invoke name=\"$FUNCTION_NAME\">\n\
+<atem:parameter name=\"$PARAMETER_NAME\">$PARAMETER_VALUE</atem:parameter>\n\
+...\n\
+</atem:invoke>\n\
+</atem:function_calls>\n\n\
+String and scalar parameters should be specified as is, while lists and objects should use JSON format. Note that spaces for string values are not stripped. The output is not expected to be valid XML and is parsed with regular expressions.\n\
+Here are the functions available in JSONSchema format:\n\
+// Tool metadata\n\
+{\"name\": \"\", \"description\": \"\"}\n\
+// Function schemas",
+    );
+    for t in tools {
+        let mut params = t.parameters.clone();
+        if params.is_null() {
+            params = serde_json::json!({
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+            });
+        } else if let Some(obj) = params.as_object_mut() {
+            if obj.is_empty() {
+                obj.insert("type".into(), serde_json::json!("object"));
+                obj.insert("properties".into(), serde_json::json!({}));
+                obj.insert("additionalProperties".into(), serde_json::json!(false));
+            } else {
+                obj.entry("additionalProperties".to_string())
+                    .or_insert(serde_json::json!(false));
+            }
+        }
+        let desc_json = serde_json::to_string(&t.description).unwrap_or_else(|_| "\"\"".into());
+        let name_json = serde_json::to_string(&t.name).unwrap_or_else(|_| "\"\"".into());
+        let params_json = params.to_string();
+        out.push_str(&format!(
+            "\n{{\"name\": {}, \"description\": {}, \"parameters\": {}}}",
+            muse_escape(&name_json),
+            muse_escape(&desc_json),
+            muse_escape(&params_json)
+        ));
+    }
+    out.push_str(
+        "\n\nHere are examples of how to call functions in the tool set. To make parallel tool calls, emit each call as its own message (one tool call per message) in consecutive messages, as shown below:\n\n\
+to=example_function_name_1\n\n\
+<atem:function_calls>\n\
+<atem:invoke name=\"example_function_name_1\">\n\
+<atem:parameter name=\"example_parameter_1\">value_1</atem:parameter>\n\
+</atem:invoke>\n\
+</atem:function_calls>\n\n\
+Tool Use Constraints:\n\
+You can only invoke one tool call in a single message. To invoke multiple tools in parallel, emit them across separate messages in the same assistant turn, one per message.",
+    );
+    out
+}
+
+fn render_muse_valid_recipients(tools: &[ToolDefinition]) -> String {
+    let mut out = String::from(
+        "Use the appropriate recipient for each message:\n\n\
+- \"self\": private reasoning and tool planning.\n\
+- \"commentary\": user-visible intermediate updates while the assistant will continue working, including messages sent to the user before or between tool calls.\n",
+    );
+    let mut recipients = vec!["\"self\"".to_string(), "\"commentary\"".to_string()];
+    if let Some(first) = tools.first() {
+        out.push_str("- \"tool\" or \"[tool name]\": the name of the tool to call.\n");
+        recipients.push(format!(
+            "\"[func_name] (e.g., {})\"",
+            muse_escape_header(&first.name)
+        ));
+    }
+    out.push_str(
+        "- \"user\": messages that end the assistant turn, such as a completed response or clarification question that waits for the user's reply; do not use for pre-tool updates or partial responses.\n\n",
+    );
+    recipients.push("\"user\"".to_string());
+    out.push_str("# Valid recipients: ");
+    out.push_str(&recipients.join(", "));
+    out.push('.');
+    out
+}
+
+fn render_muse_atem_call(tc: &ToolCall) -> String {
+    let mut out = format!(
+        "<atem:function_calls>\n<atem:invoke name=\"{}\">\n",
+        muse_escape_attr(&tc.name)
+    );
+    if let Ok(serde_json::Value::Object(map)) =
+        serde_json::from_str::<serde_json::Value>(tc.arguments.trim())
+    {
+        for (k, v) in map {
+            let val_str = match v {
+                serde_json::Value::Bool(b) => b.to_string(),
+                serde_json::Value::Null => "null".to_string(),
+                serde_json::Value::String(s) => muse_escape(&s),
+                other => muse_escape(&other.to_string()),
+            };
+            out.push_str(&format!(
+                "<atem:parameter name=\"{}\">{val_str}</atem:parameter>\n",
+                muse_escape_attr(&k)
+            ));
+        }
+    }
+    out.push_str("</atem:invoke>\n</atem:function_calls>");
+    out
+}
+
+fn resolve_tool_call_name<'a>(messages: &'a [ChatMessage], tool_call_id: Option<&str>) -> Option<&'a str> {
+    let tcid = tool_call_id?;
+    for m in messages {
+        for tc in &m.tool_calls {
+            if tc.id == tcid {
+                return Some(tc.name.as_str());
+            }
+        }
+    }
+    None
+}
+
 fn format_muse_prompt(messages: &[ChatMessage], tools: &[ToolDefinition]) -> String {
     let mut out = String::new();
-    let sys_extra = build_tools_instructions(tools);
-    let muse_footer = "\n\nReasoning strength: 32.\n\nUse the appropriate recipient for each message:\n\n- \"self\": private reasoning and tool planning.\n- \"user\": final response to the user.";
-
     let mut idx = 0;
-    out.push_str("<|start|>system<|message|>");
+    let mut sys_parts: Vec<String> = Vec::new();
     if let Some(first) = messages.first()
         && first.role == Role::System
     {
-        out.push_str(&first.content);
+        let cleaned = muse_escape(&first.content)
+            .replace("Reasoning effort", "Reasoning strength")
+            .replace("Reasoning Effort", "Reasoning Strength")
+            .replace("reasoning effort", "reasoning strength")
+            .replace("REASONING EFFORT", "REASONING STRENGTH");
+        if !cleaned.is_empty() {
+            sys_parts.push(cleaned);
+        }
         idx = 1;
     }
-    out.push_str(&sys_extra);
-    out.push_str(muse_footer);
+    if !tools.is_empty() {
+        sys_parts.push(render_muse_tool_defs(tools));
+    }
+    let has_reasoning_strength = sys_parts
+        .first()
+        .is_some_and(|s| s.to_ascii_lowercase().contains("reasoning strength:"));
+    if !has_reasoning_strength {
+        sys_parts.push("Reasoning strength: 32.".into());
+    }
+    sys_parts.push(render_muse_valid_recipients(tools));
+
+    out.push_str("<|start|>system<|message|>");
+    out.push_str(&sys_parts.join("\n\n"));
     out.push_str("<|eot|>");
 
-    for m in &messages[idx..] {
+    let rest = &messages[idx..];
+    for (i, m) in rest.iter().enumerate() {
+        let same_next_role = rest.get(i + 1).is_some_and(|next| next.role == m.role);
+        let end_token = if same_next_role { "<|eom|>" } else { "<|eot|>" };
         match m.role {
             Role::System => {
                 out.push_str("<|start|>system<|message|>");
-                out.push_str(&m.content);
+                out.push_str(&muse_escape(&m.content));
                 out.push_str("<|eot|>");
             }
             Role::User => {
                 out.push_str("<|start|>user<|message|>");
-                out.push_str(&m.content);
+                out.push_str(&muse_escape(&m.content));
                 out.push_str("<|eot|>");
             }
             Role::Tool => {
-                out.push_str("<|start|>user<|message|><tool_response>\n");
-                out.push_str(&m.content);
-                out.push_str("\n</tool_response><|eot|>");
+                let tname = resolve_tool_call_name(messages, m.tool_call_id.as_deref())
+                    .or(m.tool_call_id.as_deref())
+                    .unwrap_or("tool");
+                out.push_str("<|start|>tool ");
+                out.push_str(&muse_escape_header(tname));
+                out.push_str("<|message|><tool_output name=\"");
+                out.push_str(&muse_escape_attr(tname));
+                out.push_str("\">\n");
+                out.push_str(&muse_escape(&m.content));
+                out.push_str("\n</tool_output><|eot|>");
             }
             Role::Assistant => {
-                out.push_str("<|start|>assistant to=user<|message|>");
-                out.push_str(&m.content);
-                append_assistant_tool_calls(&mut out, m);
-                out.push_str("<|eot|>");
+                if !m.tool_calls.is_empty() {
+                    if !m.content.is_empty() {
+                        out.push_str("<|start|>assistant to=commentary<|message|>");
+                        out.push_str(&muse_escape(&m.content));
+                        out.push_str("<|eom|>");
+                    }
+                    for (j, tc) in m.tool_calls.iter().enumerate() {
+                        let tc_end = if j + 1 < m.tool_calls.len() {
+                            "<|eom|>"
+                        } else {
+                            end_token
+                        };
+                        out.push_str("<|start|>assistant to=");
+                        out.push_str(&muse_escape_header(&tc.name));
+                        out.push_str("<|message|>");
+                        out.push_str(&render_muse_atem_call(tc));
+                        out.push_str(tc_end);
+                    }
+                } else {
+                    out.push_str("<|start|>assistant to=user<|message|>");
+                    out.push_str(&muse_escape(&m.content));
+                    out.push_str("<|eot|>");
+                }
             }
         }
     }
@@ -672,15 +869,61 @@ pub struct StreamNormalizer {
     format: ChatFormat,
     muse_state: MuseState,
     buf: String,
+    allowed_tools: Vec<String>,
 }
 
 impl StreamNormalizer {
     pub fn new(format: ChatFormat) -> Self {
+        Self::new_with_tools(format, &[])
+    }
+
+    pub fn new_with_tools(format: ChatFormat, allowed_tools: &[&str]) -> Self {
         Self {
             format,
             muse_state: MuseState::Header,
             buf: String::new(),
+            allowed_tools: allowed_tools.iter().map(|s| (*s).to_string()).collect(),
         }
+    }
+
+    fn is_known_tool(&self, name: &str) -> bool {
+        self.allowed_tools.iter().any(|t| t == name)
+    }
+
+    /// Finds the earliest occurrence of `<tool_name><|message|>` inside `self.buf`
+    /// where `<tool_name>` is a known tool name (or `tool_call`).
+    fn find_bare_tool_header(&self) -> Option<(usize, String, usize)> {
+        let mut best: Option<(usize, String, usize)> = None;
+        let msg_tok = "<|message|>";
+        let mut search_from = 0usize;
+        while let Some(rel) = self.buf[search_from..].find(msg_tok) {
+            let msg_idx = search_from + rel;
+            let prefix = &self.buf[..msg_idx];
+            // Check trailing identifier immediately before `<|message|>`.
+            let name_start = prefix
+                .rfind(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == '.'))
+                .map(|p| p + prefix[p..].chars().next().map_or(1, char::len_utf8))
+                .unwrap_or(0);
+            let candidate = &prefix[name_start..];
+            if !candidate.is_empty() && (candidate == "tool_call" || self.is_known_tool(candidate))
+            {
+                best = Some((name_start, candidate.to_string(), msg_idx + msg_tok.len()));
+                break;
+            }
+            search_from = msg_idx + msg_tok.len();
+        }
+        best
+    }
+
+    /// Returns the number of trailing bytes in `self.buf` that could be the start
+    /// of `<tool_name><|message|>` for a known tool.
+    fn trailing_bare_tool_prefix_len(&self) -> usize {
+        let mut hold = trailing_tag_prefix_len(&self.buf, "<|message|>");
+        for tool in self.allowed_tools.iter().map(String::as_str).chain(std::iter::once("tool_call")) {
+            let pat = format!("{tool}<|message|>");
+            hold = hold.max(trailing_tag_prefix_len(&self.buf, &pat));
+        }
+        hold
     }
 
     pub fn push(&mut self, piece: &str) -> (String, bool) {
@@ -710,7 +953,10 @@ impl StreamNormalizer {
                 MuseState::Visible => {
                     out.push_str(&self.buf);
                 }
-                MuseState::ToolCall { recipient, mut body } => {
+                MuseState::ToolCall {
+                    recipient,
+                    mut body,
+                } => {
                     if body.len() < 32_768 {
                         body.push_str(&self.buf);
                     }
@@ -724,6 +970,26 @@ impl StreamNormalizer {
         }
         self.buf.clear();
         out
+    }
+
+    fn resolve_muse_recipient(&self, header: &str) -> Option<String> {
+        if let Some(rcp) = header
+            .split("to=")
+            .nth(1)
+            .and_then(|s| s.split_whitespace().next())
+        {
+            return Some(rcp.to_string());
+        }
+        let trimmed = header.trim();
+        let candidate = trimmed
+            .strip_prefix("assistant")
+            .map(str::trim)
+            .unwrap_or(trimmed);
+        let token = candidate.split_whitespace().last().unwrap_or("");
+        if !token.is_empty() && (token == "tool_call" || self.is_known_tool(token)) {
+            return Some(token.to_string());
+        }
+        None
     }
 
     fn pump_muse(&mut self) -> (String, bool) {
@@ -751,12 +1017,9 @@ impl StreamNormalizer {
                         return (out, true);
                     }
                     if let Some(idx) = msg_idx {
-                        let header = &self.buf[..idx];
-                        let recipient = header
-                            .split("to=")
-                            .nth(1)
-                            .and_then(|s| s.split_whitespace().next());
-                        match recipient {
+                        let header = self.buf[..idx].to_string();
+                        let recipient = self.resolve_muse_recipient(&header);
+                        match recipient.as_deref() {
                             Some("self") => {
                                 self.muse_state = MuseState::Thinking;
                                 out.push_str("<think>");
@@ -781,16 +1044,36 @@ impl StreamNormalizer {
                     }
                 }
                 MuseState::ToolCall { .. } => {
-                    let earliest = MARKERS
+                    let earliest_marker = MARKERS
                         .iter()
                         .filter_map(|m| self.buf.find(m).map(|idx| (idx, *m)))
                         .min_by_key(|(idx, _)| *idx);
-                    if let Some((idx, marker)) = earliest {
+                    let bare_tool = self.find_bare_tool_header();
+                    let next_event = match (earliest_marker, bare_tool) {
+                        (Some((mi, m)), Some((bi, name, bend))) => {
+                            if mi <= bi {
+                                Some((mi, m.len(), Some(m), None))
+                            } else {
+                                Some((bi, bend - bi, None, Some(name)))
+                            }
+                        }
+                        (Some((mi, m)), None) => Some((mi, m.len(), Some(m), None)),
+                        (None, Some((bi, name, bend))) => Some((bi, bend - bi, None, Some(name))),
+                        (None, None) => None,
+                    };
+                    if let Some((idx, consume_len, marker_opt, next_tool_opt)) = next_event {
                         let chunk = self.buf[..idx].to_string();
-                        self.buf.drain(..idx + marker.len());
+                        self.buf.drain(..idx + consume_len);
+                        let next_state = match next_tool_opt {
+                            Some(name) => MuseState::ToolCall {
+                                recipient: name,
+                                body: String::new(),
+                            },
+                            None => MuseState::Header,
+                        };
                         let (recipient, mut body) = match std::mem::replace(
                             &mut self.muse_state,
-                            MuseState::Header,
+                            next_state,
                         ) {
                             MuseState::ToolCall { recipient, body } => (recipient, body),
                             _ => unreachable!(),
@@ -799,7 +1082,9 @@ impl StreamNormalizer {
                             body.push_str(&chunk);
                         }
                         out.push_str(&format_muse_recipient_tool_call(&recipient, &body));
-                        if matches!(marker, "<|eot|>" | "<|im_end|>" | "<|im_start|>") {
+                        if let Some(marker) = marker_opt
+                            && matches!(marker, "<|eot|>" | "<|im_end|>" | "<|im_start|>")
+                        {
                             self.muse_state = MuseState::Visible;
                             self.buf.clear();
                             return (out, true);
@@ -809,7 +1094,8 @@ impl StreamNormalizer {
                             .iter()
                             .map(|m| trailing_tag_prefix_len(&self.buf, m))
                             .max()
-                            .unwrap_or(0);
+                            .unwrap_or(0)
+                            .max(self.trailing_bare_tool_prefix_len());
                         let emit = self.buf.len() - hold;
                         if emit > 0 {
                             let chunk = self.buf[..emit].to_string();
@@ -824,30 +1110,58 @@ impl StreamNormalizer {
                     }
                 }
                 MuseState::Thinking | MuseState::Visible => {
-                    let earliest = MARKERS
+                    let earliest_marker = MARKERS
                         .iter()
                         .filter_map(|m| self.buf.find(m).map(|idx| (idx, *m)))
                         .min_by_key(|(idx, _)| *idx);
-                    if let Some((idx, marker)) = earliest {
+                    let bare_tool = if self.muse_state == MuseState::Visible {
+                        self.find_bare_tool_header()
+                    } else {
+                        None
+                    };
+                    let next_event = match (earliest_marker, bare_tool) {
+                        (Some((mi, m)), Some((bi, name, bend))) => {
+                            if mi <= bi {
+                                Some((mi, m.len(), Some(m), None))
+                            } else {
+                                Some((bi, bend - bi, None, Some(name)))
+                            }
+                        }
+                        (Some((mi, m)), None) => Some((mi, m.len(), Some(m), None)),
+                        (None, Some((bi, name, bend))) => Some((bi, bend - bi, None, Some(name))),
+                        (None, None) => None,
+                    };
+                    if let Some((idx, consume_len, marker_opt, next_tool_opt)) = next_event {
                         if idx > 0 {
                             out.push_str(&self.buf[..idx]);
                         }
-                        self.buf.drain(..idx + marker.len());
+                        self.buf.drain(..idx + consume_len);
                         if self.muse_state == MuseState::Thinking {
                             out.push_str("</think>");
                         }
-                        if matches!(marker, "<|eot|>" | "<|im_end|>" | "<|im_start|>") {
+                        if let Some(marker) = marker_opt
+                            && matches!(marker, "<|eot|>" | "<|im_end|>" | "<|im_start|>")
+                        {
                             self.muse_state = MuseState::Visible;
                             self.buf.clear();
                             return (out, true);
                         }
-                        self.muse_state = MuseState::Header;
+                        self.muse_state = match next_tool_opt {
+                            Some(name) => MuseState::ToolCall {
+                                recipient: name,
+                                body: String::new(),
+                            },
+                            None => MuseState::Header,
+                        };
                     } else {
-                        let hold = MARKERS
+                        let mut hold = MARKERS
                             .iter()
                             .map(|m| trailing_tag_prefix_len(&self.buf, m))
                             .max()
                             .unwrap_or(0);
+                        if self.muse_state == MuseState::Visible {
+                            hold = hold.max(self.trailing_bare_tool_prefix_len());
+                        }
                         let emit = self.buf.len() - hold;
                         if emit > 0 {
                             out.push_str(&self.buf[..emit]);
@@ -999,6 +1313,190 @@ fn is_inside_think(text: &str) -> bool {
         .is_some()
 }
 
+fn unescape_xml_attr(s: &str) -> String {
+    s.replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&amp;", "&")
+}
+
+fn extract_xml_attr<'a>(tag: &'a str, attr: &str) -> Option<String> {
+    let needle_dq = format!("{attr}=\"");
+    if let Some(pos) = tag.find(&needle_dq) {
+        let rest = &tag[pos + needle_dq.len()..];
+        let end = rest.find('"')?;
+        return Some(unescape_xml_attr(&rest[..end]));
+    }
+    let needle_sq = format!("{attr}='");
+    if let Some(pos) = tag.find(&needle_sq) {
+        let rest = &tag[pos + needle_sq.len()..];
+        let end = rest.find('\'')?;
+        return Some(unescape_xml_attr(&rest[..end]));
+    }
+    None
+}
+
+fn parse_atem_param_value(raw: &str) -> serde_json::Value {
+    let trimmed = raw.trim();
+    if trimmed == "true" {
+        return serde_json::Value::Bool(true);
+    }
+    if trimmed == "false" {
+        return serde_json::Value::Bool(false);
+    }
+    if trimmed == "null" {
+        return serde_json::Value::Null;
+    }
+    if ((trimmed.starts_with('{') && trimmed.ends_with('}'))
+        || (trimmed.starts_with('[') && trimmed.ends_with(']')))
+        && let Ok(v) = serde_json::from_str::<serde_json::Value>(trimmed)
+    {
+        return v;
+    }
+    serde_json::Value::String(raw.to_string())
+}
+
+/// Parses `<atem:invoke name="..."><atem:parameter name="...">...</atem:parameter></atem:invoke>`
+/// blocks inside an `<atem:function_calls>` region (or standalone).
+fn parse_atem_invokes(text: &str) -> Vec<(String, serde_json::Value)> {
+    let mut results = Vec::new();
+    let mut rest = text;
+    while let Some(inv_start) = rest.find("<atem:invoke") {
+        let after_start = &rest[inv_start..];
+        let Some(tag_end) = after_start.find('>') else {
+            break;
+        };
+        let open_tag = &after_start[..tag_end];
+        let body_and_rest = &after_start[tag_end + 1..];
+        let Some(inv_close) = body_and_rest.find("</atem:invoke>") else {
+            break;
+        };
+        let inv_body = &body_and_rest[..inv_close];
+        rest = &body_and_rest[inv_close + "</atem:invoke>".len()..];
+
+        let Some(name) = extract_xml_attr(open_tag, "name") else {
+            continue;
+        };
+        let mut args = serde_json::Map::new();
+        let mut p_rest = inv_body;
+        while let Some(p_start) = p_rest.find("<atem:parameter") {
+            let p_after = &p_rest[p_start..];
+            let Some(p_tag_end) = p_after.find('>') else {
+                break;
+            };
+            let p_open = &p_after[..p_tag_end];
+            let p_body_and_rest = &p_after[p_tag_end + 1..];
+            let Some(p_close) = p_body_and_rest.find("</atem:parameter>") else {
+                break;
+            };
+            let p_val = &p_body_and_rest[..p_close];
+            p_rest = &p_body_and_rest[p_close + "</atem:parameter>".len()..];
+
+            if let Some(p_name) = extract_xml_attr(p_open, "name") {
+                args.insert(p_name, parse_atem_param_value(p_val));
+            }
+        }
+        results.push((name, serde_json::Value::Object(args)));
+    }
+    results
+}
+
+/// Fallback parser for `key="value"` / `key='value'` / `key=123` / `key=true`
+/// lines emitted by Muse when it drops out of JSON/atem mode.
+fn parse_kv_arguments(text: &str) -> Option<serde_json::Value> {
+    let mut map = serde_json::Map::new();
+    let bytes = text.as_bytes();
+    let mut i = 0usize;
+
+    while i < bytes.len() {
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i >= bytes.len() {
+            break;
+        }
+        let key_start = i;
+        while i < bytes.len()
+            && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_' || bytes[i] == b'-')
+        {
+            i += 1;
+        }
+        if i == key_start {
+            return None;
+        }
+        let key = &text[key_start..i];
+        while i < bytes.len() && (bytes[i] == b' ' || bytes[i] == b'\t') {
+            i += 1;
+        }
+        if i >= bytes.len() || bytes[i] != b'=' {
+            return None;
+        }
+        i += 1;
+        while i < bytes.len() && (bytes[i] == b' ' || bytes[i] == b'\t') {
+            i += 1;
+        }
+        if i >= bytes.len() {
+            return None;
+        }
+        let val = if bytes[i] == b'"' || bytes[i] == b'\'' {
+            let quote = bytes[i];
+            i += 1;
+            let mut s = String::new();
+            let mut closed = false;
+            while i < bytes.len() {
+                let b = bytes[i];
+                if b == b'\\' && i + 1 < bytes.len() {
+                    let next = bytes[i + 1];
+                    match next {
+                        b'n' => s.push('\n'),
+                        b'r' => s.push('\r'),
+                        b't' => s.push('\t'),
+                        b'\\' => s.push('\\'),
+                        b'"' => s.push('"'),
+                        b'\'' => s.push('\''),
+                        other => {
+                            s.push('\\');
+                            s.push(other as char);
+                        }
+                    }
+                    i += 2;
+                } else if b == quote {
+                    i += 1;
+                    closed = true;
+                    break;
+                } else {
+                    let ch = text[i..].chars().next()?;
+                    s.push(ch);
+                    i += ch.len_utf8();
+                }
+            }
+            if !closed {
+                return None;
+            }
+            serde_json::Value::String(s)
+        } else {
+            let v_start = i;
+            while i < bytes.len() && !bytes[i].is_ascii_whitespace() {
+                i += 1;
+            }
+            let raw = &text[v_start..i];
+            if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(raw) {
+                parsed
+            } else {
+                serde_json::Value::String(raw.to_string())
+            }
+        };
+        map.insert(key.to_string(), val);
+    }
+
+    if map.is_empty() {
+        None
+    } else {
+        Some(serde_json::Value::Object(map))
+    }
+}
+
 pub fn parse_tool_calls(text: &str) -> Vec<ToolCall> {
     let outside = strip_think_blocks(text);
     let mut calls = Vec::new();
@@ -1007,6 +1505,7 @@ pub fn parse_tool_calls(text: &str) -> Vec<ToolCall> {
     let delimiters = [
         ("<tool_call>", "</tool_call>"),
         ("<|tool_call|>", "<|/tool_call|>"),
+        ("<atem:function_calls>", "</atem:function_calls>"),
         ("```tool_call\n", "```"),
     ];
     while !rest.is_empty() {
@@ -1021,8 +1520,17 @@ pub fn parse_tool_calls(text: &str) -> Vec<ToolCall> {
         let Some(end) = after.find(close) else {
             break;
         };
-        let json_str = after[..end].trim();
-        if let Ok(val) = serde_json::from_str::<serde_json::Value>(json_str) {
+        let inner = after[..end].trim();
+        if open == "<atem:function_calls>" {
+            for (name, args_val) in parse_atem_invokes(inner) {
+                idx += 1;
+                calls.push(ToolCall {
+                    id: format!("local_tc_{idx}"),
+                    name,
+                    arguments: args_val.to_string(),
+                });
+            }
+        } else if let Ok(val) = serde_json::from_str::<serde_json::Value>(inner) {
             push_parsed_tool_value(&val, &mut calls, &mut idx);
         }
         rest = &after[end + close.len()..];
@@ -1032,6 +1540,20 @@ pub fn parse_tool_calls(text: &str) -> Vec<ToolCall> {
 
 fn format_muse_recipient_tool_call(recipient: &str, body: &str) -> String {
     let trimmed = body.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    if trimmed.contains("<atem:invoke") {
+        let invokes = parse_atem_invokes(trimmed);
+        if !invokes.is_empty() {
+            let mut out = String::new();
+            for (name, args) in invokes {
+                let obj = serde_json::json!({ "name": name, "arguments": args });
+                out.push_str(&format!("<tool_call>\n{obj}\n</tool_call>"));
+            }
+            return out;
+        }
+    }
     if let Ok(val) = serde_json::from_str::<serde_json::Value>(trimmed) {
         if val.get("name").and_then(|v| v.as_str()).is_some() || val.is_array() {
             return format!("<tool_call>\n{trimmed}\n</tool_call>");
@@ -1041,7 +1563,15 @@ fn format_muse_recipient_tool_call(recipient: &str, body: &str) -> String {
             serde_json::json!({ "name": recipient, "arguments": val })
         );
     }
-    if !trimmed.is_empty() && recipient != "tool_call" {
+    if recipient != "tool_call"
+        && let Some(kv_args) = parse_kv_arguments(trimmed)
+    {
+        return format!(
+            "<tool_call>\n{}\n</tool_call>",
+            serde_json::json!({ "name": recipient, "arguments": kv_args })
+        );
+    }
+    if recipient != "tool_call" {
         trimmed.to_string()
     } else {
         String::new()

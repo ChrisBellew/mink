@@ -13,7 +13,7 @@ use mink_tools::{
     evaluate_trust_policy, execute_tool, tool_definitions,
 };
 use mink_vault::{
-    Config, CostBreakdown, CostRowBreakdown, Message, MessageRole, Skill, Thread, ToolCallRecord,
+    Config, CostBreakdown, Message, MessageRole, Skill, Thread, ToolCallRecord,
     TurnStep, Vault,
 };
 use std::collections::HashMap;
@@ -26,6 +26,23 @@ pub enum ApprovalReply {
     AllowOnce,
     AllowForThread,
     Deny,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct TurnOptions {
+    pub max_rounds: usize,
+    pub max_tokens: usize,
+    pub temperature: f32,
+}
+
+impl Default for TurnOptions {
+    fn default() -> Self {
+        Self {
+            max_rounds: 64,
+            max_tokens: 16_384,
+            temperature: 0.2,
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -64,6 +81,7 @@ pub enum AgentEvent {
         completion_tokens: usize,
         tok_per_sec: f32,
         cost_usd: Option<f64>,
+        cached_prompt_tokens: Option<usize>,
     },
     TurnFinished {
         thread_id: String,
@@ -184,10 +202,29 @@ impl AgentRuntime {
 
     pub fn spawn_turn(
         &self,
+        thread: Thread,
+        user_input: String,
+        provider: Arc<dyn LlmProvider>,
+        max_context_tokens: usize,
+        event_tx: mpsc::UnboundedSender<AgentEvent>,
+    ) {
+        self.spawn_turn_with_options(
+            thread,
+            user_input,
+            provider,
+            max_context_tokens,
+            TurnOptions::default(),
+            event_tx,
+        );
+    }
+
+    pub fn spawn_turn_with_options(
+        &self,
         mut thread: Thread,
         user_input: String,
         provider: Arc<dyn LlmProvider>,
         max_context_tokens: usize,
+        options: TurnOptions,
         event_tx: mpsc::UnboundedSender<AgentEvent>,
     ) {
         let thread_id = thread.meta.id.clone();
@@ -210,7 +247,7 @@ impl AgentRuntime {
         let immediate = self.immediate_steers.clone();
 
         tokio::spawn(async move {
-            let res = run_turn_loop(
+            let res = run_turn_loop_with_options(
                 &vault,
                 &index,
                 &mut thread,
@@ -222,6 +259,7 @@ impl AgentRuntime {
                 &steers,
                 &immediate,
                 &event_tx,
+                options,
             )
             .await;
 
@@ -357,37 +395,7 @@ fn apply_steer(
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
-async fn run_turn_loop(
-    vault: &Vault,
-    index: &Arc<RwLock<HybridIndex>>,
-    thread: &mut Thread,
-    user_input: String,
-    provider: Arc<dyn LlmProvider>,
-    max_context_tokens: usize,
-    cancel: Arc<AtomicBool>,
-    steer_now: Arc<AtomicBool>,
-    steers: &Arc<RwLock<HashMap<String, Vec<String>>>>,
-    immediate: &Arc<RwLock<HashMap<String, String>>>,
-    event_tx: &mpsc::UnboundedSender<AgentEvent>,
-) -> Result<bool> {
-    run_turn_loop_with_max_rounds(
-        vault,
-        index,
-        thread,
-        user_input,
-        provider,
-        max_context_tokens,
-        cancel,
-        steer_now,
-        steers,
-        immediate,
-        event_tx,
-        64,
-    )
-    .await
-}
-
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 async fn run_turn_loop_with_max_rounds(
     vault: &Vault,
@@ -403,6 +411,42 @@ async fn run_turn_loop_with_max_rounds(
     event_tx: &mpsc::UnboundedSender<AgentEvent>,
     max_rounds: usize,
 ) -> Result<bool> {
+    run_turn_loop_with_options(
+        vault,
+        index,
+        thread,
+        user_input,
+        provider,
+        max_context_tokens,
+        cancel,
+        steer_now,
+        steers,
+        immediate,
+        event_tx,
+        TurnOptions {
+            max_rounds,
+            ..TurnOptions::default()
+        },
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn run_turn_loop_with_options(
+    vault: &Vault,
+    index: &Arc<RwLock<HybridIndex>>,
+    thread: &mut Thread,
+    user_input: String,
+    provider: Arc<dyn LlmProvider>,
+    max_context_tokens: usize,
+    cancel: Arc<AtomicBool>,
+    steer_now: Arc<AtomicBool>,
+    steers: &Arc<RwLock<HashMap<String, Vec<String>>>>,
+    immediate: &Arc<RwLock<HashMap<String, String>>>,
+    event_tx: &mpsc::UnboundedSender<AgentEvent>,
+    options: TurnOptions,
+) -> Result<bool> {
+    let max_rounds = options.max_rounds;
     let thread_id = thread.meta.id.clone();
     if thread.meta.title == "New Thread" || thread.meta.title.trim().is_empty() {
         thread.meta.title = smart_thread_title(&user_input);
@@ -504,7 +548,7 @@ async fn run_turn_loop_with_max_rounds(
     let mut turn_cost_incomplete = false;
     let mut recent_call_counts: HashMap<String, usize> = HashMap::new();
     let mut file_read_counts: HashMap<String, usize> = HashMap::new();
-    let mut empty_thought_retries: usize = 0;
+    let mut empty_round_retries: usize = 0;
     let mut assistant_idx: Option<usize> = None;
     let mut hit_round_limit = true;
     let mut compacted_this_turn = false;
@@ -540,8 +584,8 @@ async fn run_turn_loop_with_max_rounds(
             let req = CompletionRequest {
                 messages: compacted.clone(),
                 tools: tools.clone(),
-                max_tokens: 16_384,
-                temperature: 0.2,
+                max_tokens: options.max_tokens,
+                temperature: options.temperature,
                 cancel: cancel.clone(),
                 session_id: Some(thread_id.clone()),
             };
@@ -631,6 +675,7 @@ async fn run_turn_loop_with_max_rounds(
                                 completion_tokens,
                                 tok_per_sec,
                                 cost_usd,
+                                cached_prompt_tokens,
                             });
                         }
                         StreamEvent::Error(err) => {
@@ -692,7 +737,7 @@ async fn run_turn_loop_with_max_rounds(
         if let Some((pt, ct, cached_pt, reasoning_tok)) = round_usage
             && (pt > 0 || ct > 0)
         {
-            let raw_buckets = estimate_round_input_buckets(&compacted, &tools, &sys_parts);
+            let raw_segments = estimate_round_input_segments(&compacted, &tools, &sys_parts);
             let thought_chars: usize = thoughts.iter().map(|t| t.len()).sum();
             let tool_call_chars: usize = round_calls
                 .iter()
@@ -703,7 +748,7 @@ async fn run_turn_loop_with_max_rounds(
                 .get_or_insert_with(CostBreakdown::default);
             accumulate_round_breakdown(
                 bd,
-                raw_buckets,
+                &raw_segments,
                 pt,
                 cached_pt,
                 ct,
@@ -752,7 +797,7 @@ async fn run_turn_loop_with_max_rounds(
             }
         }
         if !round_calls.is_empty() {
-            empty_thought_retries = 0;
+            empty_round_retries = 0;
             let trimmed = clean_round_text.trim();
             let stripped = trimmed
                 .strip_prefix("```json")
@@ -782,25 +827,49 @@ async fn run_turn_loop_with_max_rounds(
                 }
             }
         } else {
+            let round_had_hidden_reasoning =
+                round_usage.is_some_and(|(_, _, _, rt)| rt.unwrap_or(0) > 0);
             if !clean_round_text.is_empty() {
                 if !assistant_msg.content.is_empty() {
                     assistant_msg.content.push_str("\n\n");
                 }
                 assistant_msg.content.push_str(&clean_round_text);
-            } else if !cancel.load(Ordering::Relaxed) && round_had_thought {
-                if empty_thought_retries < 1 {
-                    empty_thought_retries += 1;
+            } else if !cancel.load(Ordering::Relaxed)
+                && (round_had_thought
+                    || round_had_hidden_reasoning
+                    || assistant_msg.content.trim().is_empty())
+            {
+                if empty_round_retries < 1 {
+                    empty_round_retries += 1;
+                    let nudge = if round_had_thought {
+                        "Your previous response ran out of output tokens while thinking. Proceed directly with the tool call or final answer now."
+                    } else {
+                        "Your previous response returned no text or tool calls. Continue and provide your answer (or next tool call) now."
+                    };
                     history.push(ChatMessage {
                         role: Role::User,
-                        content: "Your previous response ran out of output tokens while thinking. Proceed directly with the tool call or final answer now.".into(),
+                        content: nudge.into(),
                         tool_call_id: None,
                         tool_calls: vec![],
                     });
                     continue;
                 }
-                anyhow::bail!(
-                    "Model stopped after thinking without producing a response or tool call (output token limit reached)."
+                let _ = checkpoint_assistant(
+                    vault,
+                    thread,
+                    &mut assistant_idx,
+                    &assistant_msg,
+                    total_thinking_ms,
+                    turn_started.elapsed().as_millis() as u64,
                 );
+                let err_msg = if round_had_thought {
+                    "Model stopped after thinking without producing a response or tool call (output token limit reached)."
+                } else if round_had_hidden_reasoning {
+                    "Model stopped after internal reasoning without producing a response or tool call."
+                } else {
+                    "Model returned an empty response without text or tool calls."
+                };
+                anyhow::bail!(err_msg);
             }
             hit_round_limit = false;
             break;
@@ -1135,14 +1204,14 @@ async fn run_turn_loop_with_max_rounds(
         if let Some((pt, ct, cached_pt, reasoning_tok)) = wrap_usage
             && (pt > 0 || ct > 0)
         {
-            let raw_buckets = estimate_round_input_buckets(&compacted, &[], &sys_parts);
+            let raw_segments = estimate_round_input_segments(&compacted, &[], &sys_parts);
             let thought_chars: usize = wrap_thoughts.iter().map(|t| t.len()).sum();
             let bd = assistant_msg
                 .cost_breakdown
                 .get_or_insert_with(CostBreakdown::default);
             accumulate_round_breakdown(
                 bd,
-                raw_buckets,
+                &raw_segments,
                 pt,
                 cached_pt,
                 ct,
@@ -1189,6 +1258,9 @@ fn is_retryable_error(err: &str) -> bool {
     [
         "stream read error",
         "stream timed out",
+        "timed out",
+        "stream ended with error",
+        "closed unexpectedly",
         "temporarily unavailable",
         "rate limit",
         "http 429",
@@ -1302,19 +1374,28 @@ fn build_system_prompt_parts(
     }
 }
 
-/// Estimates raw prompt token weights in prompt order:
-/// `[system, agents_md, skills, tools, summary, messages, tool_output]`.
-fn estimate_round_input_buckets(
+/// Ordered prompt segments used to attribute prefix-cached tokens faithfully:
+/// `(bucket_index, raw_token_weight)`.
+///
+/// Bucket indices:
+/// `0 = system`, `1 = agents_md`, `2 = skills`, `3 = tools`,
+/// `4 = summary`, `5 = messages`, `6 = tool_output`.
+fn estimate_round_input_segments(
     messages: &[ChatMessage],
     tools: &[mink_llm::ToolDefinition],
     parts: &SystemPromptParts,
-) -> [usize; 7] {
-    let mut b = [0usize; 7];
+) -> Vec<(usize, usize)> {
+    let mut segs: Vec<(usize, usize)> = Vec::new();
     let tok_len = |bytes: usize| if bytes == 0 { 0 } else { (bytes / 4).max(1) };
+    let push = |segs: &mut Vec<(usize, usize)>, bucket: usize, w: usize| {
+        if w > 0 {
+            segs.push((bucket, w));
+        }
+    };
 
-    b[0] = tok_len(parts.system.len());
-    b[1] = tok_len(parts.agents_md.len());
-    b[2] = tok_len(parts.skills.len());
+    push(&mut segs, 0, tok_len(parts.system.len()));
+    push(&mut segs, 1, tok_len(parts.agents_md.len()));
+    push(&mut segs, 2, tok_len(parts.skills.len()));
     let tools_bytes: usize = tools
         .iter()
         .map(|t| {
@@ -1326,15 +1407,16 @@ fn estimate_round_input_buckets(
                 + 24
         })
         .sum();
-    b[3] = tok_len(tools_bytes);
-    b[4] = tok_len(parts.summary.len());
+    push(&mut segs, 3, tok_len(tools_bytes));
+    push(&mut segs, 4, tok_len(parts.summary.len()));
 
-    let base_sys_len = parts.system.len() + parts.agents_md.len() + parts.skills.len() + parts.summary.len();
+    let base_sys_len =
+        parts.system.len() + parts.agents_md.len() + parts.skills.len() + parts.summary.len();
     for m in messages {
         match m.role {
             Role::System => {
                 if m.content.len() > base_sys_len {
-                    b[4] += tok_len(m.content.len() - base_sys_len);
+                    push(&mut segs, 4, tok_len(m.content.len() - base_sys_len));
                 }
             }
             Role::User | Role::Assistant => {
@@ -1343,42 +1425,41 @@ fn estimate_round_input_buckets(
                     .iter()
                     .map(|tc| tc.name.len() + tc.arguments.len() + 32)
                     .sum();
-                b[5] += tok_len(m.content.len() + tc_bytes) + 6;
+                push(&mut segs, 5, tok_len(m.content.len() + tc_bytes) + 6);
             }
             Role::Tool => {
-                b[6] += tok_len(m.content.len()) + 6;
+                push(&mut segs, 6, tok_len(m.content.len()) + 6);
             }
         }
     }
-    b
+    segs
 }
 
-/// Scales `raw` weights to sum to `target` using largest-remainder rounding.
-fn scale_buckets_exact(raw: [usize; 7], target: usize) -> [usize; 7] {
-    let mut out = [0usize; 7];
-    let sum: usize = raw.iter().sum();
+/// Scales ordered segment weights to sum to `target` using largest-remainder rounding,
+/// preserving segment order so prefix-cached tokens hit earlier messages & tool outputs first.
+fn scale_segments_exact(raw: &[(usize, usize)], target: usize) -> Vec<(usize, usize)> {
+    let sum: usize = raw.iter().map(|(_, w)| *w).sum();
     if target == 0 || sum == 0 {
-        return out;
+        return Vec::new();
     }
-    let mut floors = [0usize; 7];
-    let mut rems = [(0.0f64, 0usize); 7];
+    let mut out: Vec<(usize, usize)> = Vec::with_capacity(raw.len());
+    let mut rems: Vec<(f64, usize)> = Vec::with_capacity(raw.len());
     let mut used = 0usize;
-    for i in 0..7 {
-        let exact = (raw[i] as f64) * (target as f64) / (sum as f64);
+    for (i, &(bucket, w)) in raw.iter().enumerate() {
+        let exact = (w as f64) * (target as f64) / (sum as f64);
         let f = exact.floor() as usize;
-        floors[i] = f;
         used += f;
-        rems[i] = (exact - f as f64, i);
+        out.push((bucket, f));
+        rems.push((exact - f as f64, i));
     }
-    out = floors;
     let mut left = target.saturating_sub(used);
     rems.sort_by(|a, b| b.0.total_cmp(&a.0));
     for (_, idx) in rems {
         if left == 0 {
             break;
         }
-        if raw[idx] > 0 {
-            out[idx] += 1;
+        if raw[idx].1 > 0 {
+            out[idx].1 += 1;
             left -= 1;
         }
     }
@@ -1388,7 +1469,7 @@ fn scale_buckets_exact(raw: [usize; 7], target: usize) -> [usize; 7] {
 #[allow(clippy::too_many_arguments)]
 fn accumulate_round_breakdown(
     bd: &mut CostBreakdown,
-    raw_input: [usize; 7],
+    raw_segments: &[(usize, usize)],
     prompt_tokens: usize,
     cached_prompt_tokens: Option<usize>,
     completion_tokens: usize,
@@ -1396,7 +1477,7 @@ fn accumulate_round_breakdown(
     thought_chars: usize,
     answer_chars: usize,
 ) {
-    let scaled = scale_buckets_exact(raw_input, prompt_tokens);
+    let scaled = scale_segments_exact(raw_segments, prompt_tokens);
     let mut remaining_cached = if let Some(c) = cached_prompt_tokens {
         bd.cache_reported = true;
         c.min(prompt_tokens)
@@ -1404,16 +1485,16 @@ fn accumulate_round_breakdown(
         0
     };
 
-    let rows: [&mut CostRowBreakdown; 7] = [
-        &mut bd.system,
-        &mut bd.agents_md,
-        &mut bd.skills,
-        &mut bd.tools,
-        &mut bd.summary,
-        &mut bd.messages,
-        &mut bd.tool_output,
-    ];
-    for (row, tok) in rows.into_iter().zip(scaled) {
+    for (bucket, tok) in scaled {
+        let row = match bucket {
+            0 => &mut bd.system,
+            1 => &mut bd.agents_md,
+            2 => &mut bd.skills,
+            3 => &mut bd.tools,
+            4 => &mut bd.summary,
+            5 => &mut bd.messages,
+            _ => &mut bd.tool_output,
+        };
         let c = remaining_cached.min(tok);
         row.cached_tokens += c;
         row.fresh_tokens += tok - c;
@@ -1948,17 +2029,9 @@ mod tests {
     #[test]
     fn accumulate_round_breakdown_exact_prefix_and_thinking() {
         let mut bd = CostBreakdown::default();
-        // Raw buckets: system, agents_md, skills, tools, summary, messages, tool_output
-        accumulate_round_breakdown(
-            &mut bd,
-            [100, 100, 0, 300, 0, 200, 300],
-            1001,
-            Some(450),
-            200,
-            None,
-            100,
-            300,
-        );
+        // Ordered segments: system, agents_md, tools, messages, tool_output
+        let segs = [(0, 100), (1, 100), (3, 300), (5, 200), (6, 300)];
+        accumulate_round_breakdown(&mut bd, &segs, 1001, Some(450), 200, None, 100, 300);
         let total_in = bd.system.cached_tokens
             + bd.system.fresh_tokens
             + bd.agents_md.cached_tokens
@@ -1984,6 +2057,19 @@ mod tests {
         // Thinking split by chars: 100 / 400 = 25% of 200 = 50
         assert_eq!(bd.thinking.fresh_tokens, 50);
         assert_eq!(bd.output.fresh_tokens, 150);
+    }
+
+    #[test]
+    fn accumulate_round_breakdown_preserves_interleaved_tool_order() {
+        let mut bd = CostBreakdown::default();
+        // Earlier message (200) + earlier tool output (300) are cached;
+        // latest message (100) + latest tool output (400) are fresh.
+        let segs = [(5, 200), (6, 300), (5, 100), (6, 400)];
+        accumulate_round_breakdown(&mut bd, &segs, 1000, Some(500), 0, None, 0, 0);
+        assert_eq!(bd.messages.cached_tokens, 200);
+        assert_eq!(bd.messages.fresh_tokens, 100);
+        assert_eq!(bd.tool_output.cached_tokens, 300);
+        assert_eq!(bd.tool_output.fresh_tokens, 400);
     }
 
     #[tokio::test]

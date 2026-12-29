@@ -228,16 +228,16 @@
   @keyframes sb-spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
   .sb-brand-row {
     display: flex; align-items: center; justify-content: space-between;
-    padding: 12px 14px 10px; flex-shrink: 0;
+    padding: 12px 16px 10px; flex-shrink: 0;
   }
   .sb-brand {
     display: flex; align-items: center; gap: 8px;
-    font-size: 16.5px; font-weight: 600; color: #f0f6fc; letter-spacing: -0.01em;
+    font-size: 16.5px; font-weight: 600; line-height: 1; color: #f0f6fc; letter-spacing: -0.01em;
   }
-  .sb-brand svg { color: #c9d1d9; flex-shrink: 0; }
+  .sb-brand svg { color: #c9d1d9; flex-shrink: 0; transform: translateY(1px); }
   .sb-new-btn {
     background: none; border: none; color: #8b949e; cursor: pointer;
-    font-size: 13.5px; font-weight: 500; padding: 4px 8px; border-radius: 6px;
+    font-size: 13.5px; font-weight: 500; padding: 4px 8px; margin-right: -8px; border-radius: 6px;
     font-family: var(--font);
   }
   .sb-new-btn:hover { background: var(--surface-2); color: #e6edf3; }
@@ -253,21 +253,21 @@
   }
   .sb-add-btn {
     background: none; border: none; color: #8b949e; cursor: pointer;
-    font-size: 12px; font-weight: 500; padding: 2px 6px; border-radius: 5px;
+    font-size: 12px; font-weight: 500; padding: 2px 8px; margin-right: -8px; border-radius: 5px;
     font-family: var(--font); text-transform: none; letter-spacing: 0;
   }
   .sb-add-btn:hover { background: var(--surface-2); color: #e6edf3; }
-  .sb-divider { height: 1px; background: #1e242e; margin: 2px 14px; flex-shrink: 0; }
+  .sb-divider { height: 1px; background: #1e242e; margin: 2px 16px; flex-shrink: 0; }
   .th-item {
     display: flex; align-items: center; gap: 8px;
-    margin: 0 10px; padding: 7px 10px; border-radius: 8px; cursor: pointer;
+    margin: 0 8px; padding: 7px 8px; border-radius: 8px; cursor: pointer;
     color: #dce3ec; font-size: 13.5px; position: relative;
     transition: background 0.12s ease, color 0.12s ease;
   }
   .th-item:hover { background: rgba(255, 255, 255, 0.04); color: #f0f6fc; }
   .th-item.active, .th-item.active:hover {
     background: #1b222c; color: #f0f6fc;
-    margin-left: 0; padding-left: 20px; border-radius: 0 8px 8px 0;
+    margin-left: 0; padding-left: 16px; border-radius: 0 8px 8px 0;
   }
   .th-item.active::before {
     content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 4px;
@@ -285,14 +285,14 @@
   .dot-running { width: 5px; height: 5px; border-radius: 50%; background: var(--accent); flex-shrink: 0; }
   .show-more {
     background: none; border: none; color: #8b949e; font-size: 12.5px;
-    padding: 4px 18px; text-align: left; cursor: pointer; font-family: var(--font);
+    padding: 4px 16px; text-align: left; cursor: pointer; font-family: var(--font);
   }
   .show-more:hover { color: #e6edf3; }
 
-  .fld-item { display: flex; flex-direction: column; padding: 0 10px; }
+  .fld-item { display: flex; flex-direction: column; padding: 0 8px; }
   .fld-item + .fld-item { margin-top: -1px; }
   .fld-row {
-    display: flex; align-items: center; gap: 8px; padding: 4px 6px 4px 10px;
+    display: flex; align-items: center; gap: 8px; padding: 4px 8px;
     height: 30px; border-radius: 7px; color: #dce3ec; font-size: 13px; cursor: pointer;
     transition: background 0.12s ease, color 0.12s ease;
   }
@@ -325,7 +325,7 @@
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   }
   .sb-footer {
-    border-top: 1px solid #1e242e; padding: 8px 10px; flex-shrink: 0;
+    border-top: 1px solid #1e242e; padding: 8px 8px; flex-shrink: 0;
   }
   .sb-settings-btn {
     width: 100%; display: flex; align-items: center; gap: 8px;
@@ -335,7 +335,7 @@
   .sb-settings-btn svg { color: #8b949e; }
   .sb-settings-btn:hover { background: rgba(255, 255, 255, 0.04); color: #f0f6fc; }
   .sb-settings-btn.active { background: #1b222c; color: #f0f6fc; }
-  .sb-dl { padding: 8px 10px; border-top: 1px solid #1e242e; }
+  .sb-dl { padding: 8px 16px; border-top: 1px solid #1e242e; }
 
   /* Main Area */
   .main { flex: 1; height: 100%; display: flex; flex-direction: column; min-width: 0; position: relative; }
@@ -406,6 +406,47 @@
     background: #181f29; border: 1px solid #262f3c; color: #e6edf3;
     border-radius: 14px; padding: 12px 16px;
   }
+  .msg-user-wrap {
+    align-self: flex-end;
+    display: flex; flex-direction: column; align-items: flex-end;
+    max-width: 74%;
+    scroll-margin-top: 32px;
+  }
+  .msg-user-wrap .msg.user {
+    align-self: auto;
+    max-width: 100%;
+  }
+  .msg-user-wrap .msg-actions {
+    justify-content: flex-end;
+    margin-top: 4px;
+    padding-right: 2px;
+  }
+  .msg-user-wrap.dimmed,
+  .msg.dimmed {
+    opacity: 0.38;
+    transition: opacity 0.14s ease;
+  }
+  .msg-edit-box {
+    max-width: 100%;
+    background: #131820; border: 1px solid var(--accent);
+    border-radius: 14px; padding: 12px 16px;
+  }
+  .msg-edit-ta {
+    display: block; width: 100%; padding: 0; margin: 0;
+    resize: none; border: none; outline: none; background: transparent;
+    color: var(--text); font-family: var(--font); font-size: 15px; line-height: 1.62;
+    min-height: 0; max-height: 360px; overflow-y: auto;
+  }
+  .msg-edit-foot {
+    display: flex; align-items: center; justify-content: flex-end; gap: 10px;
+    margin-top: 4px; padding-right: 2px;
+    font-size: 13px; line-height: 1.2; white-space: nowrap;
+  }
+  .msg-act-btn.msg-edit-save {
+    color: var(--accent); font-weight: 500;
+  }
+  .msg-act-btn.msg-edit-save:hover { filter: brightness(1.12); color: var(--accent); }
+  .msg-act-btn.msg-edit-save:disabled { opacity: 0.38; cursor: default; filter: none; }
   .msg.assistant {
     width: 100%; display: flex; flex-direction: column; gap: 2px;
   }
@@ -488,6 +529,20 @@
   }
   .copy-btn:hover { color: var(--text); }
   .copy-btn.copied, .msg-act-btn.copied { color: var(--green); border-color: rgba(63, 185, 80, 0.45); }
+
+  /* Syntax highlighting (zero-dep GitHub Dark palette) */
+  .tok-kw { color: #ff7b72; }
+  .tok-str { color: #a5d6ff; }
+  .tok-com { color: #8b949e; font-style: italic; }
+  .tok-num { color: #79c0ff; }
+  .tok-fn { color: #d2a8ff; }
+  .tok-type { color: #ffa657; }
+  .tok-attr { color: #79c0ff; }
+  .tok-tag { color: #7ee787; }
+  .tok-prop { color: #79c0ff; }
+  .tok-add { color: #7ee787; background: rgba(63, 185, 80, 0.12); border-radius: 2px; }
+  .tok-del { color: #ffa198; background: rgba(248, 81, 73, 0.12); border-radius: 2px; }
+  .tok-hdr { color: #79c0ff; font-weight: 600; }
 
   /* Clickable path:line chips */
   .path-chip {
@@ -695,10 +750,27 @@
     margin-left: 2px;
     padding-left: 14px;
     border-left: 1px solid rgba(255, 255, 255, 0.12);
-    width: 316px;
+    width: 416px;
     max-width: 100%;
   }
+  .cost-stack.tok-only { width: 316px; }
   .cost-stack.closed { display: none; }
+  .cost-head {
+    display: grid;
+    grid-template-columns: 78px 66px 46px 1fr 56px;
+    align-items: center;
+    column-gap: 9px;
+    font-family: var(--mono);
+    font-size: 9.5px;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--text-dim);
+    opacity: 0.6;
+    margin-bottom: 5px;
+  }
+  .cost-head span { text-align: right; }
+  .cost-head span:first-child { text-align: left; }
+  .cost-head .cost-head-cost { padding-left: 9px; border-left: 1px solid rgba(255, 255, 255, 0.07); }
   .cost-group { margin-bottom: 10px; }
   .cost-group:last-of-type { margin-bottom: 0; }
   .cost-group-label {
@@ -708,10 +780,14 @@
   }
   .cost-row {
     display: grid;
-    grid-template-columns: 84px 1fr 58px;
+    grid-template-columns: 78px 66px 46px 1fr 56px;
     align-items: center;
-    gap: 10px;
+    column-gap: 9px;
     height: 21px;
+  }
+  .cost-row.tok-only {
+    grid-template-columns: 84px 1fr 58px;
+    column-gap: 10px;
   }
   .cost-name {
     font-size: 12px; color: var(--text-muted); white-space: nowrap;
@@ -723,25 +799,44 @@
     border-radius: 1px;
     overflow: hidden;
   }
+  .cost-track.tok {
+    height: 4px;
+    background: rgba(255, 255, 255, 0.04);
+  }
+  .cost-track-wrap {
+    padding-left: 9px;
+    border-left: 1px solid rgba(255, 255, 255, 0.07);
+    display: flex;
+    align-items: center;
+    height: 100%;
+  }
+  .cost-track-wrap .cost-track { flex: 1; }
   .cost-seg-cached, .cost-seg-fresh {
     position: absolute; top: 0; bottom: 0;
     transition: width 0.2s ease, right 0.2s ease;
   }
   .cost-seg-cached { background: rgba(230, 237, 243, 0.22); }
   .cost-seg-fresh { background: rgba(230, 237, 243, 0.82); right: 0; }
-  .cost-val {
+  .cost-val, .cost-tok-val {
     font-family: var(--mono); font-variant-numeric: tabular-nums;
-    font-size: 11.5px; color: #b7c0ca; text-align: right; white-space: nowrap;
+    text-align: right; white-space: nowrap;
   }
-  .cost-val.zero { color: var(--text-dim); }
+  .cost-tok-val {
+    font-size: 10.5px; color: var(--text-dim);
+  }
+  .cost-val {
+    font-size: 11.5px; color: #b7c0ca;
+  }
+  .cost-val.zero, .cost-tok-val.zero { color: var(--text-dim); opacity: 0.65; }
   .cost-key {
-    display: flex; flex-wrap: wrap; gap: 14px;
+    display: flex; flex-wrap: wrap; align-items: center; gap: 14px;
     margin-top: 12px; padding-top: 8px;
     border-top: 1px solid rgba(255, 255, 255, 0.06);
     font-size: 10.5px; color: var(--text-dim);
     font-family: var(--mono); font-variant-numeric: tabular-nums;
   }
   .cost-key span { display: inline-flex; align-items: center; gap: 6px; }
+  .cost-key .cost-key-right { margin-left: auto; }
   .cost-sw { display: inline-block; width: 10px; height: 5px; border-radius: 1px; }
   .cost-sw.c { background: rgba(230, 237, 243, 0.22); }
   .cost-sw.f { background: rgba(230, 237, 243, 0.82); }
@@ -954,6 +1049,189 @@
   .pal-hit { padding: 6px 10px; border-radius: 6px; cursor: pointer; font-size: 14px; background: var(--bg); }
   .pal-hit:hover { background: var(--surface-hover); }
   .hidden { display: none !important; }
+
+/* Experimental 4-step Model Picker (dev-only) */
+.exp-modal {
+  width: 720px; max-width: calc(100vw - 32px); max-height: calc(100vh - 36px);
+  background: #11161e; border: 1px solid var(--border); border-radius: 14px;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.65); display: flex; flex-direction: column;
+  overflow: hidden;
+}
+.exp-head {
+  display: flex; align-items: flex-start; justify-content: space-between; gap: 12px;
+  padding: 15px 20px 12px; border-bottom: 1px solid var(--border-subtle); flex-shrink: 0;
+}
+.exp-title-row { display: flex; align-items: center; gap: 8px; }
+.exp-title { font-size: 17px; font-weight: 600; letter-spacing: -0.015em; color: var(--text); }
+.exp-dev-badge {
+  font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em;
+  color: #d29922; background: rgba(210,153,34,0.14); border: 1px solid rgba(210,153,34,0.3);
+  padding: 1px 6px; border-radius: 99px;
+}
+.exp-sub { font-size: 12px; color: var(--text-muted); margin-top: 2px; }
+.exp-status-bar {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+  padding: 7px 20px; background: rgba(10,13,18,0.65); border-bottom: 1px solid var(--border-subtle);
+  font-size: 11.5px; color: var(--text-muted); flex-shrink: 0;
+}
+.exp-status-pills { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.exp-stat-pill {
+  display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; border-radius: 99px;
+  background: var(--surface); border: 1px solid var(--border-subtle); font-size: 11px;
+}
+.exp-stat-pill.ok { color: #3fb950; border-color: rgba(63,185,80,0.3); background: rgba(63,185,80,0.08); }
+.exp-stat-pill.err { color: #f85149; border-color: rgba(248,81,73,0.3); background: rgba(248,81,73,0.08); }
+.exp-body {
+  padding: 15px 20px 18px; display: flex; flex-direction: column; gap: 16px;
+  overflow-y: auto; flex: 1; min-height: 0;
+}
+.exp-step { display: flex; flex-direction: column; gap: 8px; }
+.exp-step-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.exp-step-label { display: flex; align-items: center; gap: 8px; }
+.exp-step-num {
+  width: 20px; height: 20px; border-radius: 99px; background: #1c2128; border: 1px solid var(--border);
+  color: var(--text-muted); font-size: 11px; font-weight: 600;
+  display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
+}
+.exp-step-title { font-size: 13px; font-weight: 600; color: var(--text); }
+.exp-hint { font-size: 11.5px; color: var(--text-dim); }
+.exp-divider { height: 1px; background: var(--border-subtle); }
+.exp-mode-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.exp-mode-card {
+  display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border-radius: 10px;
+  background: var(--surface); border: 1px solid var(--border-subtle); color: var(--text);
+  text-align: left; cursor: pointer; font-family: var(--font);
+}
+.exp-mode-card:hover { background: #1c2128; border-color: var(--border); }
+.exp-mode-card.active { background: rgba(88,166,255,0.09); border-color: var(--accent); }
+.exp-mode-name { font-size: 13.5px; font-weight: 600; }
+.exp-mode-desc { font-size: 11.5px; color: var(--text-muted); margin-top: 1px; }
+.exp-mode-radio {
+  margin-left: auto; width: 14px; height: 14px; border-radius: 99px; border: 1.5px solid var(--border);
+  margin-top: 2px; flex-shrink: 0; display: flex; align-items: center; justify-content: center;
+}
+.exp-mode-card.active .exp-mode-radio { border-color: var(--accent); }
+.exp-mode-card.active .exp-mode-radio::after { content: ""; width: 6px; height: 6px; border-radius: 99px; background: var(--accent); }
+.exp-seg {
+  display: inline-flex; padding: 2px; border-radius: 8px; background: #0a0d12;
+  border: 1px solid var(--border-subtle); gap: 2px;
+}
+.exp-seg-btn {
+  background: transparent; border: none; color: var(--text-muted); font-size: 11.5px; font-weight: 500;
+  padding: 4px 9px; border-radius: 6px; cursor: pointer; font-family: var(--font);
+}
+.exp-seg-btn:hover { color: var(--text); }
+.exp-seg-btn.active { background: #1c2128; color: var(--text); }
+.exp-toolbar {
+  display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 8px 10px;
+  border-bottom: 1px solid var(--border-subtle); background: rgba(22,27,34,0.45);
+}
+.exp-search {
+  flex: 1; min-width: 150px; background: #0a0d12; color: var(--text); border: 1px solid var(--border-subtle);
+  border-radius: 6px; padding: 5px 9px; font-size: 12px; font-family: var(--font); outline: none;
+}
+.exp-search:focus { border-color: var(--accent); }
+.exp-chip {
+  background: transparent; border: 1px solid var(--border-subtle); color: var(--text-muted);
+  font-size: 11px; padding: 3px 8px; border-radius: 99px; cursor: pointer; font-family: var(--font);
+}
+.exp-chip:hover { color: var(--text); border-color: var(--border); }
+.exp-chip.active { color: var(--text); background: #1c2128; border-color: var(--accent); }
+.exp-list-wrap { border: 1px solid var(--border-subtle); border-radius: 10px; background: #0a0d12; overflow: hidden; }
+.exp-list-scroll { max-height: 290px; overflow-y: auto; }
+.exp-list-sec {
+  padding: 5px 12px; font-size: 10.5px; font-weight: 600; letter-spacing: 0.05em;
+  text-transform: uppercase; color: var(--text-dim); background: rgba(22,27,34,0.7);
+  border-bottom: 1px solid var(--border-subtle); display: flex; justify-content: space-between;
+}
+.exp-row {
+  display: grid; grid-template-columns: 10px 1fr auto 16px; align-items: center; gap: 10px;
+  padding: 8px 12px; border-bottom: 1px solid var(--border-subtle); cursor: pointer;
+}
+.exp-row:last-child { border-bottom: none; }
+.exp-row:hover { background: var(--surface); }
+.exp-row.selected { background: rgba(88,166,255,0.1); }
+.exp-row.dim { opacity: 0.62; }
+.exp-dot { width: 8px; height: 8px; border-radius: 99px; flex-shrink: 0; display: inline-block; }
+.exp-dot-ok { background: #3fb950; }
+.exp-dot-warn { background: #d29922; }
+.exp-dot-over { background: transparent; border: 1.5px solid #f85149; }
+.exp-dot-unk { background: #484f58; }
+.exp-row-main { display: flex; align-items: center; gap: 7px; min-width: 0; flex-wrap: wrap; }
+.exp-row-name { font-size: 13px; font-weight: 500; color: var(--text); }
+.exp-row-sub { font-size: 11px; color: var(--text-dim); }
+.exp-row-meta {
+  font-size: 11.5px; color: var(--text-muted); font-variant-numeric: tabular-nums;
+  display: flex; gap: 10px; white-space: nowrap;
+}
+.exp-row-check { color: var(--accent); font-size: 13px; font-weight: 700; text-align: center; }
+.exp-pill { font-size: 10px; font-weight: 600; padding: 1px 6px; border-radius: 99px; white-space: nowrap; }
+.exp-pill-smartest { color: #d2a8ff; background: rgba(210,168,255,0.14); }
+.exp-pill-balanced { color: #58a6ff; background: rgba(56,139,253,0.14); }
+.exp-pill-smallest { color: #3fb950; background: rgba(63,185,80,0.13); }
+.exp-pill-aa { color: #3fb950; background: rgba(63,185,80,0.12); }
+.exp-pill-muted { color: var(--text-dim); background: var(--surface); border: 1px solid var(--border-subtle); }
+.exp-pill-over { color: #f85149; background: rgba(248,81,73,0.12); }
+.exp-more-btn {
+  width: 100%; padding: 7px 12px; background: rgba(22,27,34,0.45); border: none;
+  border-top: 1px solid var(--border-subtle); color: var(--text-muted); font-size: 11.5px;
+  cursor: pointer; font-family: var(--font);
+}
+.exp-more-btn:hover { color: var(--text); background: var(--surface); }
+.exp-chart-box {
+  background: #0a0d12; border: 1px solid var(--border-subtle); border-radius: 10px; padding: 10px 10px 8px;
+}
+.exp-chart-top {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  font-size: 11px; color: var(--text-dim); padding: 0 4px 6px; flex-wrap: wrap;
+}
+.exp-chart-svg { width: 100%; height: 230px; display: block; overflow: visible; }
+.exp-chart-picks { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-top: 8px; }
+.exp-pick-btn {
+  display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 7px 9px;
+  border-radius: 8px; background: var(--surface); border: 1px solid var(--border-subtle);
+  color: var(--text); font-size: 11.5px; cursor: pointer; font-family: var(--font); min-width: 0;
+}
+.exp-pick-btn:hover { background: #1c2128; border-color: var(--border); }
+.exp-pick-btn.selected { border-color: var(--accent); background: rgba(88,166,255,0.09); }
+.exp-pick-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.exp-ctx-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.exp-ctx-card {
+  padding: 9px 11px; border-radius: 10px; background: var(--surface);
+  border: 1px solid var(--border-subtle); color: var(--text); text-align: left;
+  cursor: pointer; font-family: var(--font);
+}
+.exp-ctx-card:hover { background: #1c2128; border-color: var(--border); }
+.exp-ctx-card.active { background: rgba(88,166,255,0.09); border-color: var(--accent); }
+.exp-ctx-name { font-size: 12.5px; font-weight: 600; }
+.exp-ctx-desc { font-size: 11px; color: var(--text-dim); margin-top: 2px; }
+.exp-summary {
+  background: #0a0d12; border: 1px solid var(--border-subtle); border-radius: 10px;
+  padding: 12px 14px; display: flex; flex-direction: column; gap: 9px;
+}
+.exp-kv-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.exp-kv-cell { background: var(--surface); border: 1px solid var(--border-subtle); border-radius: 7px; padding: 6px 9px; }
+.exp-kv-k { font-size: 10px; color: var(--text-dim); text-transform: uppercase; letter-spacing: 0.04em; }
+.exp-kv-v { font-size: 12px; color: var(--text); font-family: var(--mono); margin-top: 2px; }
+.exp-mem-track {
+  height: 18px; width: 100%; border-radius: 6px; background: var(--surface);
+  border: 1px solid var(--border-subtle); position: relative; overflow: hidden;
+}
+.exp-mem-fill { height: 100%; background: var(--accent); transition: width 0.2s ease; }
+.exp-mem-fill.over { background: #f85149; }
+.exp-mem-mark {
+  position: absolute; top: 0; bottom: 0; width: 1.5px; background: #d29922;
+}
+.exp-foot {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 12px 20px; border-top: 1px solid var(--border-subtle); background: rgba(10,13,18,0.6);
+  flex-shrink: 0;
+}
+.exp-tip {
+  position: fixed; pointer-events: none; z-index: 90; display: none;
+  background: #1c2128; border: 1px solid var(--border); border-radius: 8px;
+  padding: 7px 10px; font-size: 11.5px; color: var(--text); box-shadow: 0 10px 28px rgba(0,0,0,0.55);
+}
 /* Media Tiles & Lightbox */
 .media-grid { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 10px; }
 .media-tile { position: relative; width: 200px; height: 200px; border-radius: 10px; overflow: hidden; border: 1px solid var(--border); background: var(--bg-elevated); cursor: pointer; transition: transform .15s ease, border-color .15s ease; }
@@ -1302,6 +1580,11 @@
   <div class="model-modal" id="model-modal-body" onclick="event.stopPropagation()"></div>
 </div>
 
+<div class="overlay overlay-center hidden" id="exp-picker-overlay">
+  <div class="exp-modal" id="exp-picker-body" onclick="event.stopPropagation()"></div>
+</div>
+<div class="exp-tip" id="exp-tip"></div>
+
 <div class="lightbox-overlay hidden" id="lightbox-overlay" onclick="closeLightbox()">
   <button class="lightbox-close" onclick="event.stopPropagation();closeLightbox()" title="Close (Esc)">&times;</button>
   <button class="lightbox-nav prev" id="lb-prev" onclick="event.stopPropagation();stepLightbox(-1)" title="Previous">&#8249;</button>
@@ -1361,6 +1644,11 @@ let state = {
   auto_scroll: true,
   entering_msg_key: null,
   entering_stream_thread_id: null,
+  editing_msg_tid: null,
+  editing_msg_idx: null,
+  editing_msg_text: "",
+  editing_msg_w: null,
+  editing_msg_h: null,
   ref_image: null,
   attachments: [],
   header_popover: null,
@@ -1391,6 +1679,24 @@ let state = {
   cloud_expanded_provider: null,
   cloud_error: null,
   model_modal_open: false,
+  exp_picker: {
+    open: false,
+    loading: false,
+    catalog: null,
+    mode: "local",
+    view: "list",
+    local_axis: "size",
+    local_filter: "all",
+    local_query: "",
+    local_show_all: false,
+    local_sel: null,
+    ctx: 16384,
+    cloud_filter: "aa",
+    cloud_sort: "score",
+    cloud_query: "",
+    cloud_show_all: false,
+    cloud_sel: null,
+  },
   show_all_threads: false,
   restart_status: null,
   restart_message: "",
@@ -1537,6 +1843,37 @@ function saveFileList(files) {
     };
     reader.readAsDataURL(file);
   }
+}
+
+const LARGE_PASTE_CHARS = 800;
+const LARGE_PASTE_LINES = 15;
+
+function isLargePaste(text) {
+  if (!text) return false;
+  if (text.length >= LARGE_PASTE_CHARS) return true;
+  let lines = 1;
+  for (let i = 0; i < text.length; i++) {
+    if (text.charCodeAt(i) === 10) {
+      lines++;
+      if (lines >= LARGE_PASTE_LINES) return true;
+    }
+  }
+  return false;
+}
+
+function attachPastedText(text) {
+  const bytes = new TextEncoder().encode(text);
+  let bin = "";
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    bin += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+  }
+  const lineCount = text.split(/\r\n|\r|\n/).length;
+  post("save_attachment", {
+    name: `pasted-text-${lineCount}lines.txt`,
+    mime: "text/plain",
+    data_base64: btoa(bin),
+  });
 }
 
 function handleClipboardFiles(cd) {
@@ -1716,17 +2053,18 @@ function renderProseBlocks(text) {
   let html = "";
   let i = 0;
   const isBlockStart = (ln) =>
-    /^(#{1,4})\s+/.test(ln) ||
+    /^(#{1,4})\s+\S/.test(ln) ||
     /^(?:---+|\*\*\*+|___+)\s*$/.test(ln) ||
     /^>\s?/.test(ln) ||
     /^\s*[-*+]\s+/.test(ln) ||
     /^\s*\d+\.\s+/.test(ln);
 
   while (i < lines.length) {
+    const startI = i;
     const line = lines[i];
     if (!line.trim()) { i++; continue; }
 
-    const hMatch = /^(#{1,4})\s+(.+)$/.exec(line);
+    const hMatch = /^(#{1,4})\s+(\S.*)$/.exec(line);
     if (hMatch) {
       const lvl = hMatch[1].length;
       html += `<h${lvl}>${renderInline(hMatch[2].trim())}</h${lvl}>`;
@@ -1890,13 +2228,226 @@ function renderProseBlocks(text) {
     if (pLines.length > 0) {
       html += `<p>${pLines.map(renderInline).join("<br/>")}</p>`;
     }
+    if (i === startI) {
+      html += `<p>${renderInline(line)}</p>`;
+      i++;
+    }
   }
   return html;
 }
 
+const HL_KEYWORDS = {
+  rust: new Set(["as","async","await","break","const","continue","crate","dyn","else","enum","extern","false","fn","for","if","impl","in","let","loop","match","mod","move","mut","pub","ref","return","self","Self","static","struct","super","trait","true","type","unsafe","use","where","while"]),
+  js: new Set(["as","async","await","break","case","catch","class","const","continue","debugger","default","delete","do","else","export","extends","false","finally","for","from","function","if","import","in","instanceof","let","new","null","of","return","static","super","switch","this","throw","true","try","typeof","undefined","var","void","while","with","yield","type","interface","enum","implements","declare","readonly","keyof","satisfies","public","private","protected","abstract","namespace"]),
+  python: new Set(["and","as","assert","async","await","break","class","continue","def","del","elif","else","except","False","finally","for","from","global","if","import","in","is","lambda","None","nonlocal","not","or","pass","raise","return","True","try","while","with","yield","match","case"]),
+  go: new Set(["break","case","chan","const","continue","default","defer","else","fallthrough","for","func","go","goto","if","import","interface","map","package","range","return","select","struct","switch","type","var","true","false","nil","iota"]),
+  c: new Set(["auto","break","case","char","const","continue","default","do","double","else","enum","extern","float","for","goto","if","inline","int","long","register","restrict","return","short","signed","sizeof","static","struct","switch","typedef","union","unsigned","void","volatile","while","bool","true","false","nullptr","NULL","class","namespace","template","typename","using","public","private","protected","virtual","override","final","new","delete","this","constexpr","noexcept","auto"]),
+  java: new Set(["abstract","assert","boolean","break","byte","case","catch","char","class","const","continue","default","do","double","else","enum","extends","false","final","finally","float","for","fun","if","implements","import","in","instanceof","int","interface","is","let","long","native","new","nil","null","object","package","private","protected","public","return","short","static","super","switch","synchronized","this","throw","throws","true","try","val","var","void","volatile","while","func","guard","struct"]),
+  bash: new Set(["if","then","else","elif","fi","for","while","until","do","done","case","esac","in","function","return","exit","export","local","readonly","unset","source","eval","exec","set","shift","trap","true","false","echo","cd","pwd","ls","cp","mv","rm","mkdir","cat","grep","sed","awk","find","git","cargo","npm","npx","node","python","python3","curl","jq"]),
+  sql: new Set(["select","from","where","insert","into","values","update","set","delete","create","table","alter","drop","index","view","join","inner","left","right","full","outer","cross","on","and","or","not","null","is","in","like","ilike","between","exists","as","order","by","asc","desc","group","having","limit","offset","union","all","distinct","case","when","then","else","end","primary","key","foreign","references","unique","default","constraint","begin","commit","rollback","with","returning","count","sum","avg","min","max","true","false"]),
+};
+
+const HL_TYPES = new Set([
+  "bool","char","str","u8","u16","u32","u64","u128","usize","i8","i16","i32","i64","i128","isize","f32","f64",
+  "String","Vec","Option","Result","Some","None","Ok","Err","Box","Arc","Rc","HashMap","HashSet","BTreeMap","BTreeSet",
+  "number","string","boolean","any","unknown","never","bigint","symbol","object","int","float","bytes","dict","list","tuple","set",
+  "int8","int16","int32","int64","uint","uint8","uint16","uint32","uint64","uintptr","rune","byte","error",
+  "size_t","uint8_t","uint16_t","uint32_t","uint64_t","int8_t","int16_t","int32_t","int64_t",
+]);
+
+function normalizeHighlightLang(raw) {
+  const l = String(raw || "").trim().toLowerCase().split(/\s+/)[0];
+  if (!l) return "";
+  if (l === "rs" || l === "rust") return "rust";
+  if (["js","mjs","cjs","jsx","javascript","node"].includes(l)) return "js";
+  if (["ts","mts","cts","tsx","typescript"].includes(l)) return "ts";
+  if (["py","python","python3","pyi"].includes(l)) return "python";
+  if (l === "go" || l === "golang") return "go";
+  if (["sh","bash","zsh","shell","console","fish"].includes(l)) return "bash";
+  if (["json","jsonc","json5","jsonl"].includes(l)) return "json";
+  if (["html","htm","xml","svg","xhtml"].includes(l)) return "html";
+  if (["css","scss","sass","less"].includes(l)) return "css";
+  if (["toml","ini","cfg","conf"].includes(l)) return "toml";
+  if (l === "yaml" || l === "yml") return "yaml";
+  if (l === "sql" || l === "sqlite" || l === "postgres" || l === "postgresql") return "sql";
+  if (l === "diff" || l === "patch") return "diff";
+  if (l === "md" || l === "markdown") return "markdown";
+  if (["c","h","cc","cpp","cxx","hpp","objc","m"].includes(l)) return "c";
+  if (["java","kt","kotlin","swift","scala","cs","csharp"].includes(l)) return "java";
+  return "";
+}
+
+function tokSpan(cls, txt) {
+  return `<span class="tok-${cls}">${esc(txt)}</span>`;
+}
+
+function highlightRegex(code, re, classify) {
+  let out = "";
+  let last = 0;
+  let m;
+  re.lastIndex = 0;
+  while ((m = re.exec(code)) !== null) {
+    if (m.index > last) out += esc(code.slice(last, m.index));
+    const cls = classify(m);
+    out += cls ? tokSpan(cls, m[0]) : esc(m[0]);
+    last = m.index + m[0].length;
+    if (m[0].length === 0) re.lastIndex++;
+  }
+  if (last < code.length) out += esc(code.slice(last));
+  return out;
+}
+
+function highlightHtmlTag(tag) {
+  let out = "";
+  let last = 0;
+  const re = /^(<\/?)([A-Za-z][\w:-]*)|([A-Za-z_:][\w.:-]*)(=)("[^"]*"|'[^']*'|[^\s"'=<>`]+)?/g;
+  let m;
+  while ((m = re.exec(tag)) !== null) {
+    if (m.index > last) out += esc(tag.slice(last, m.index));
+    if (m[2]) out += esc(m[1]) + tokSpan("tag", m[2]);
+    else out += tokSpan("attr", m[3]) + esc(m[4]) + (m[5] ? tokSpan("str", m[5]) : "");
+    last = m.index + m[0].length;
+    if (m[0].length === 0) re.lastIndex++;
+  }
+  if (last < tag.length) out += esc(tag.slice(last));
+  return out;
+}
+
+function highlightCode(code, rawLang) {
+  const src = String(code || "");
+  if (!src || src.length > 24000) return esc(src);
+  const lang = normalizeHighlightLang(rawLang);
+  if (!lang) return esc(src);
+
+  if (lang === "diff") {
+    return src.split("\n").map((line) => {
+      if (line.startsWith("@@") || line.startsWith("diff ") || line.startsWith("index ")) return tokSpan("hdr", line);
+      if (line.startsWith("+++") || line.startsWith("---")) return tokSpan("com", line);
+      if (line.startsWith("+")) return tokSpan("add", line);
+      if (line.startsWith("-")) return tokSpan("del", line);
+      return esc(line);
+    }).join("\n");
+  }
+
+  if (lang === "json") {
+    return highlightRegex(src, /"(?:\\.|[^"\\])*"(?=\s*:)|"(?:\\.|[^"\\])*"|\b(?:true|false|null)\b|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g, (m) => {
+      const t = m[0];
+      if (t[0] === '"') return m.input.slice(m.index + t.length).match(/^\s*:/) ? "prop" : "str";
+      if (t[0] === "-" || (t[0] >= "0" && t[0] <= "9")) return "num";
+      return "kw";
+    });
+  }
+
+  if (lang === "html") {
+    let out = "";
+    let last = 0;
+    const re = /<!--[\s\S]*?-->|<!DOCTYPE[^>]*>|<\/?[A-Za-z][^>]*>/gi;
+    let m;
+    while ((m = re.exec(src)) !== null) {
+      if (m.index > last) out += esc(src.slice(last, m.index));
+      const t = m[0];
+      if (t.startsWith("<!--")) out += tokSpan("com", t);
+      else if (t.toUpperCase().startsWith("<!DOCTYPE")) out += tokSpan("hdr", t);
+      else out += highlightHtmlTag(t);
+      last = m.index + t.length;
+    }
+    if (last < src.length) out += esc(src.slice(last));
+    return out;
+  }
+
+  if (lang === "css") {
+    return highlightRegex(src, /\/\*[\s\S]*?\*\/|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|@[a-z-]+|#[0-9a-fA-F]{3,8}\b|-?\d+(?:\.\d+)?(?:px|em|rem|%|vh|vw|s|ms|deg|fr)?\b|[a-z-]+(?=\s*:(?!:))/g, (m) => {
+      const t = m[0];
+      if (t.startsWith("/*")) return "com";
+      if (t[0] === '"' || t[0] === "'") return "str";
+      if (t[0] === "@") return "kw";
+      if (t[0] === "#" || /^[-0-9]/.test(t)) return "num";
+      return "prop";
+    });
+  }
+
+  if (lang === "toml" || lang === "yaml") {
+    return highlightRegex(src, /#[^\n]*|^\s*\[\[?[^\]\n]+\]?\]|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|^\s*[A-Za-z_][\w.-]*(?=\s*[:=])|\b(?:true|false|null|~)\b|-?\d+(?:\.\d+)?\b/gm, (m) => {
+      const t = m[0];
+      const tr = t.trimStart();
+      if (tr[0] === "#") return "com";
+      if (tr[0] === "[") return "hdr";
+      if (tr[0] === '"' || tr[0] === "'") return "str";
+      if (/^[-0-9]/.test(tr)) return "num";
+      if (tr === "true" || tr === "false" || tr === "null" || tr === "~") return "kw";
+      return "prop";
+    });
+  }
+
+  if (lang === "markdown") {
+    return src.split("\n").map((line) => {
+      if (/^#{1,6}\s/.test(line)) return tokSpan("hdr", line);
+      if (/^\s*>\s?/.test(line)) return tokSpan("com", line);
+      return highlightRegex(line, /`[^`]+`|\*\*[^*]+\*\*|\[[^\]]+\]\([^)]+\)/g, (m) => {
+        const t = m[0];
+        if (t[0] === "`") return "str";
+        if (t[0] === "*") return "type";
+        return "attr";
+      });
+    }).join("\n");
+  }
+
+  if (lang === "bash") {
+    const kws = HL_KEYWORDS.bash;
+    return highlightRegex(src, /#[^\n]*|"(?:\\.|[^"\\])*"|'[^']*'|`[^`]*`|\$\{[^}]+\}|\$[A-Za-z_]\w*|\$[@#?$!*-]|(?<=\s)--?[A-Za-z][\w-]*|\b[A-Za-z_][\w-]*\b|\b\d+(?:\.\d+)?\b/g, (m) => {
+      const t = m[0];
+      if (t[0] === "#") return "com";
+      if (t[0] === '"' || t[0] === "'" || t[0] === "`") return "str";
+      if (t[0] === "$") return "attr";
+      if (t[0] === "-") return "prop";
+      if (t[0] >= "0" && t[0] <= "9") return "num";
+      if (kws.has(t)) return "kw";
+      return "";
+    });
+  }
+
+  const kwKey = lang === "ts" ? "js" : lang;
+  const kws = HL_KEYWORDS[kwKey] || new Set();
+  const isPy = lang === "python";
+  const isSql = lang === "sql";
+  const isRust = lang === "rust";
+
+  const parts = [];
+  if (isPy) parts.push("#[^\\n]*", '"""[\\s\\S]*?"""', "'''[\\s\\S]*?'''");
+  else if (isSql) parts.push("--[^\\n]*", "\\/\\*[\\s\\S]*?\\*\\/");
+  else parts.push("\\/\\/[^\\n]*", "\\/\\*[\\s\\S]*?\\*\\/");
+
+  if (isRust) parts.push('#\\[[^\\]]*\\]', '\\br#+"[\\s\\S]*?"#+', '\\bb?"(?:\\\\.|[^"\\\\])*"', "'(?:\\\\.|[^'\\\\])'");
+  else if (lang === "js" || lang === "ts") parts.push("`(?:\\\\.|[^`\\\\])*`", '"(?:\\\\.|[^"\\\\])*"', "'(?:\\\\.|[^'\\\\])*'");
+  else parts.push('"(?:\\\\.|[^"\\\\])*"', "'(?:\\\\.|[^'\\\\])*'");
+
+  if (isPy) parts.push("@[A-Za-z_][\\w.]*");
+  parts.push("\\b0[xX][0-9a-fA-F_]+\\b", "\\b0[bB][01_]+\\b", "\\b\\d[\\d_]*(?:\\.\\d[\\d_]*)?(?:[eE][+-]?\\d+)?(?:[uif](?:8|16|32|64|128|size)|f|u|l|L)?\\b");
+  parts.push("\\b[A-Za-z_][A-Za-z0-9_]*!?(?=\\s*\\()|\\b[A-Za-z_][A-Za-z0-9_]*\\b");
+
+  const re = new RegExp(parts.join("|"), "g");
+  return highlightRegex(src, re, (m) => {
+    const t = m[0];
+    if (isPy && t[0] === "#") return "com";
+    if (isSql && t.startsWith("--")) return "com";
+    if (!isPy && (t.startsWith("//") || t.startsWith("/*"))) return "com";
+    if (t[0] === '"' || t[0] === "'" || t[0] === "`" || (isRust && (t.startsWith('r#') || t.startsWith('b"')))) return "str";
+    if ((isRust && t.startsWith("#[")) || (isPy && t[0] === "@")) return "attr";
+    if (t[0] >= "0" && t[0] <= "9") return "num";
+    const word = isSql ? t.toLowerCase() : t;
+    const isMacro = isRust && t.endsWith("!");
+    if (kws.has(word)) return "kw";
+    if (isMacro) return "fn";
+    const after = m.input[m.index + t.length];
+    if (after === "(" && /^[a-z_]/.test(t)) return "fn";
+    if (HL_TYPES.has(t) || (!isSql && /^[A-Z][a-zA-Z0-9_]*$/.test(t) && t !== t.toUpperCase())) return "type";
+    return "";
+  });
+}
+
 function renderMarkdown(md) {
   const src = String(md || "");
-  const fenceRe = /```([^\n`]*)\n([\s\S]*?)(?:```|$)/g;
+  const fenceRe = /```([^\n`]*)\n([\s\S]*?)(```|$)/g;
   let html = "";
   let last = 0;
   let m;
@@ -1906,7 +2457,9 @@ function renderMarkdown(md) {
     }
     const lang = (m[1] || "").trim();
     const code = m[2] || "";
-    html += `<div class="code-block">${lang ? `<span class="code-lang">${esc(lang)}</span>` : ""}<button class="copy-btn" onclick="copyCode(this)">Copy</button><pre><code>${esc(code)}</code></pre></div>`;
+    const closed = m[3] === "```";
+    const body = (closed || code.length <= 2000) ? highlightCode(code, lang) : esc(code);
+    html += `<div class="code-block">${lang ? `<span class="code-lang">${esc(lang)}</span>` : ""}<button class="copy-btn" onclick="copyCode(this)">Copy</button><pre><code>${body}</code></pre></div>`;
     last = fenceRe.lastIndex;
   }
   if (last < src.length) {
@@ -1918,23 +2471,100 @@ function renderMarkdown(md) {
 function splitThinking(raw) {
   const text = String(raw || "");
   const thoughts = [];
-  let answer = text.replace(/<(?:think|thought|reasoning|\|thought\|)>([\s\S]*?)<\/(?:think|thought|reasoning|\|thought\|)>/gi, (_, inner) => {
-    const t = inner.trim();
-    if (t) thoughts.push(t);
-    return "";
-  });
+  let answer = "";
+  let i = 0;
+  let inThink = false;
+  let thinkStart = 0;
+  let inFence = false;
+  let fenceChar = "";
+  let fenceLen = 0;
+  let inlineTicks = 0;
   let isThinking = false;
-  const openRe = /<(?:think|thought|reasoning|\|thought\|)>/i;
-  const openMatch = openRe.exec(answer);
-  if (openMatch) {
+
+  const openTags = ["<think>", "<thought>", "<reasoning>", "<|thought|>"];
+  const closeTags = ["</think>", "</thought>", "</reasoning>", "<|/thought|>"];
+
+  const matchTagAt = (pos, tags) => {
+    const slice = text.slice(pos, pos + 14).toLowerCase();
+    for (const t of tags) {
+      if (slice.startsWith(t)) return t.length;
+    }
+    return 0;
+  };
+
+  while (i < text.length) {
+    if (!inThink && inlineTicks === 0 && (i === 0 || text[i - 1] === "\n")) {
+      let p = i;
+      while (p < text.length && text[p] === " ") p++;
+      if (p - i <= 3 && (text[p] === "`" || text[p] === "~")) {
+        const ch = text[p];
+        let q = p;
+        while (q < text.length && text[q] === ch) q++;
+        const run = q - p;
+        if (!inFence && run >= 3) {
+          inFence = true;
+          fenceChar = ch;
+          fenceLen = run;
+          answer += text.slice(i, q);
+          i = q;
+          continue;
+        } else if (inFence && ch === fenceChar && run >= fenceLen) {
+          let r = q;
+          while (r < text.length && (text[r] === " " || text[r] === "\t")) r++;
+          if (r === text.length || text[r] === "\n" || text[r] === "\r") {
+            inFence = false;
+            answer += text.slice(i, q);
+            i = q;
+            continue;
+          }
+        }
+      }
+    }
+
+    if (!inThink && !inFence && text[i] === "`") {
+      let q = i;
+      while (q < text.length && text[q] === "`") q++;
+      const run = q - i;
+      if (inlineTicks === 0) inlineTicks = run;
+      else if (inlineTicks === run) inlineTicks = 0;
+      answer += text.slice(i, q);
+      i = q;
+      continue;
+    }
+
+    if (!inFence && inlineTicks === 0) {
+      if (!inThink) {
+        const len = matchTagAt(i, openTags);
+        if (len > 0) {
+          inThink = true;
+          thinkStart = i + len;
+          i += len;
+          continue;
+        }
+      } else {
+        const len = matchTagAt(i, closeTags);
+        if (len > 0) {
+          const t = text.slice(thinkStart, i).trim();
+          if (t) thoughts.push(t);
+          inThink = false;
+          i += len;
+          continue;
+        }
+      }
+    }
+
+    if (!inThink) answer += text[i];
+    i++;
+  }
+
+  if (inThink) {
     isThinking = true;
-    const after = answer.slice(openMatch.index + openMatch[0].length).replace(/<\/?[a-z|]*$/i, "");
-    const t = after.trim();
+    const t = text.slice(thinkStart).replace(/<\/?[a-z|]*$/i, "").trim();
     if (t) thoughts.push(t);
-    answer = answer.slice(0, openMatch.index);
-  } else {
+  } else if (!inFence && inlineTicks === 0) {
     answer = answer.replace(/<(?:t(?:h(?:i(?:n(?:k)?)?|o(?:u(?:g(?:h(?:t)?)?)?)?)?|o(?:o(?:l(?:_(?:c(?:a(?:l(?:l)?)?)?)?)?)?)?)?|r(?:e(?:a(?:s(?:o(?:n(?:i(?:n(?:g)?)?)?)?)?)?)?)?|\|t[a-z|]*)?$/i, "");
   }
+
   return {
     thinking: thoughts.join("\n\n").trim(),
     oneLine: thoughts.join(" · ").replace(/\s+/g, " ").trim(),
@@ -2264,9 +2894,30 @@ function renderErrorCardHtml(errText) {
       </div>
       <div class="error-actions">
         ${isOpenRouterCredits ? `<button class="prov-act-btn" onclick="post('open_url',{url:'https://openrouter.ai/settings/credits'})">Add credits ↗</button>` : ""}
-        <button class="prov-act-btn" onclick="openModelModal()">Switch model</button>
+        <button class="prov-act-btn" onclick="retryLastTurn()">Retry</button>
       </div>
     </div>`;
+}
+
+function retryLastTurn() {
+  const th = state.active_thread;
+  const msgs = (th && th.messages) || [];
+  let idx = -1;
+  for (let i = msgs.length - 1; i >= 0; i--) {
+    if (msgs[i] && msgs[i].role === "user" && String(msgs[i].content || "").trim()) {
+      idx = i;
+      break;
+    }
+  }
+  if (idx < 0 || !th || !th.meta || !th.meta.id) return;
+  if (state.turn_views[th.meta.id]) {
+    delete state.turn_views[th.meta.id];
+  }
+  post("edit_message", {
+    thread_id: th.meta.id,
+    message_index: idx,
+    text: msgs[idx].content,
+  });
 }
 
 function activeTurnView() {
@@ -2456,42 +3107,73 @@ function msgCostTriggerLabel(m) {
 function renderCostStackInnerHtml(m) {
   const { groups, cacheReported, ratioLabel, hasDetail, hasCosts, ratesReason } = buildCostBreakdownGroups(m);
   if (!groups.length) return "";
-  const mode = hasCosts ? "cost" : "tok";
   const allRows = groups.flatMap(g => g.rows);
-  const tot = r => mode === "cost" ? (r.cCost + r.fCost) : (r.cTok + r.fTok);
-  const max = Math.max(0.0000001, ...allRows.map(tot));
+  const maxTok = Math.max(1, ...allRows.map(r => r.cTok + r.fTok));
+  const maxCost = hasCosts ? Math.max(0.0000001, ...allRows.map(r => r.cCost + r.fCost)) : 1;
+  const segWidths = (c, f, max) => {
+    const fW = f > 0 ? Math.max(1.2, (f / max) * 100) : 0;
+    const cW = c > 0 ? Math.max(1.2, (c / max) * 100) : 0;
+    return { fW, cW };
+  };
+
+  const headHtml = hasCosts
+    ? `<div class="cost-head"><span></span><span style="grid-column:2 / 4">tokens</span><span class="cost-head-cost" style="grid-column:4 / 6">cost</span></div>`
+    : "";
+
   const groupsHtml = groups.map(g => `
     <div class="cost-group">
       <div class="cost-group-label">${esc(g.label)}</div>
       ${g.rows.map(r => {
-        const c = mode === "cost" ? r.cCost : r.cTok;
-        const f = mode === "cost" ? r.fCost : r.fTok;
-        const fW = f > 0 ? Math.max(1.2, (f / max) * 100) : 0;
-        const cW = c > 0 ? Math.max(1.2, (c / max) * 100) : 0;
-        const total = c + f;
-        const text = mode === "cost" ? fmtCostRow(total) : fmtCostTok(total);
-        const zero = mode === "cost" ? total < 0.0005 : total === 0;
+        const tokTotal = r.cTok + r.fTok;
+        const tSeg = segWidths(r.cTok, r.fTok, maxTok);
+        if (!hasCosts) {
+          return `
+            <div class="cost-row tok-only">
+              <span class="cost-name">${esc(r.name)}</span>
+              <span class="cost-track">
+                <span class="cost-seg-cached" style="right:${tSeg.fW.toFixed(2)}%;width:${tSeg.cW.toFixed(2)}%"></span>
+                <span class="cost-seg-fresh" style="width:${tSeg.fW.toFixed(2)}%"></span>
+              </span>
+              <span class="cost-val${tokTotal === 0 ? " zero" : ""}">${esc(fmtCostTok(tokTotal))}</span>
+            </div>`;
+        }
+        const costTotal = r.cCost + r.fCost;
+        const cSeg = segWidths(r.cCost, r.fCost, maxCost);
         return `
           <div class="cost-row">
             <span class="cost-name">${esc(r.name)}</span>
-            <span class="cost-track">
-              <span class="cost-seg-cached" style="right:${fW.toFixed(2)}%;width:${cW.toFixed(2)}%"></span>
-              <span class="cost-seg-fresh" style="width:${fW.toFixed(2)}%"></span>
+            <span class="cost-track tok">
+              <span class="cost-seg-cached" style="right:${tSeg.fW.toFixed(2)}%;width:${tSeg.cW.toFixed(2)}%"></span>
+              <span class="cost-seg-fresh" style="width:${tSeg.fW.toFixed(2)}%"></span>
             </span>
-            <span class="cost-val${zero ? " zero" : ""}">${esc(text)}</span>
+            <span class="cost-tok-val${tokTotal === 0 ? " zero" : ""}">${esc(fmtCostTok(tokTotal))}</span>
+            <span class="cost-track-wrap">
+              <span class="cost-track">
+                <span class="cost-seg-cached" style="right:${cSeg.fW.toFixed(2)}%;width:${cSeg.cW.toFixed(2)}%"></span>
+                <span class="cost-seg-fresh" style="width:${cSeg.fW.toFixed(2)}%"></span>
+              </span>
+            </span>
+            <span class="cost-val${costTotal < 0.0005 ? " zero" : ""}">${esc(fmtCostRow(costTotal))}</span>
           </div>`;
       }).join("")}
     </div>
   `).join("");
+
+  const inRows = groups.filter(g => g.label !== "reply").flatMap(g => g.rows);
+  const inCached = inRows.reduce((s, r) => s + r.cTok, 0);
+  const inTotal = inRows.reduce((s, r) => s + r.cTok + r.fTok, 0);
   const keyParts = cacheReported
     ? [`<span><i class="cost-sw c"></i>cached${esc(ratioLabel)}</span>`, `<span><i class="cost-sw f"></i>full rate</span>`]
     : [`<span><i class="cost-sw f"></i>full rate</span>`, `<span>${hasDetail ? "cache not reported" : "summary only"}</span>`];
+  if (cacheReported && inTotal > 0) {
+    keyParts.push(`<span class="cost-key-right">${Math.round((inCached / inTotal) * 100)}% input cached</span>`);
+  }
   if (!hasCosts && ratesReason && ratesReason !== "summary only") {
     keyParts.push(`<span>tok only · ${esc(ratesReason)}</span>`);
   } else if (!hasCosts && hasDetail) {
     keyParts.push(`<span>tok only</span>`);
   }
-  return `${groupsHtml}<div class="cost-key">${keyParts.join("")}</div>`;
+  return `${headHtml}${groupsHtml}<div class="cost-key">${keyParts.join("")}</div>`;
 }
 
 function renderMsgCostHtml(m, msgKey) {
@@ -2511,7 +3193,8 @@ function renderMsgCostStackHtml(m, msgKey) {
   if (!m || m.cost_usd == null || !(Number(m.cost_usd) > 0)) return "";
   const isOpen = Boolean(msgKey && state.open_cost_keys[msgKey]);
   if (!isOpen) return "";
-  return `<div class="cost-stack" data-cost-stack="${esc(msgKey)}">${renderCostStackInnerHtml(m)}</div>`;
+  const { hasCosts } = buildCostBreakdownGroups(m);
+  return `<div class="cost-stack${hasCosts ? "" : " tok-only"}" data-cost-stack="${esc(msgKey)}">${renderCostStackInnerHtml(m)}</div>`;
 }
 
 function toggleCostBreakdown(msgKey) {
@@ -3036,10 +3719,678 @@ function renderModelModal() {
   renderModelPicker(document.getElementById("model-modal-body"), { isModal: true });
 }
 
+// Experimental 4-step Model Picker (dev-only, strictly real live data — no guessed scores/KV/tps)
+function openExpPicker() {
+  const ep = state.exp_picker;
+  ep.open = true;
+  document.getElementById("exp-picker-overlay").classList.remove("hidden");
+  if (!ep.catalog && !ep.loading) {
+    ep.loading = true;
+    post("load_experimental_catalog");
+  }
+  renderExpPicker();
+}
+
+function closeExpPicker() {
+  state.exp_picker.open = false;
+  document.getElementById("exp-picker-overlay").classList.add("hidden");
+  const tip = document.getElementById("exp-tip");
+  if (tip) tip.style.display = "none";
+}
+
+function expFmtBytes(bytes) {
+  if (bytes == null || !(bytes > 0)) return "—";
+  return (bytes / (1024 * 1024 * 1024)).toFixed(1) + " GB";
+}
+
+function expFmtParams(p) {
+  if (p == null || !(p > 0)) return "—";
+  return p >= 10 ? p.toFixed(0) + "B" : p.toFixed(1) + "B";
+}
+
+function expFmtPrice(v) {
+  if (v == null || !Number.isFinite(v)) return "—";
+  if (v === 0) return "$0";
+  if (v < 0.01) return "$" + v.toFixed(4);
+  if (v < 1) return "$" + v.toFixed(2);
+  return "$" + v.toFixed(2);
+}
+
+function expFmtCtx(tokens) {
+  if (tokens == null || !(tokens > 0)) return "—";
+  if (tokens >= 1000000) return (tokens / 1000000).toFixed(1).replace(/\.0$/, "") + "M";
+  return Math.round(tokens / 1000) + "k";
+}
+
+function expPareto(list, fx, fy) {
+  return list.filter(a => !list.some(b => {
+    if (b.id === a.id) return false;
+    return fx(b) <= fx(a) && fy(b) >= fy(a) && (fx(b) < fx(a) || fy(b) > fy(a));
+  })).sort((a, b) => fx(a) - fx(b));
+}
+
+function expLocalTargetBytes() {
+  const gb = (state.budget && state.budget.target_memory_gb) ? state.budget.target_memory_gb : null;
+  return gb ? gb * 1024 * 1024 * 1024 : null;
+}
+
+function expLocalSuggested(models) {
+  const targetBytes = expLocalTargetBytes();
+  // Only rank models that have a REAL AA intelligenceIndex score.
+  const scored = models.filter(m => m.aa_score != null);
+  if (!scored.length) return [];
+  const withinBudget = targetBytes
+    ? scored.filter(m => m.size_bytes != null && m.size_bytes <= targetBytes)
+    : scored.filter(m => m.size_bytes != null);
+  const pool = withinBudget.length ? withinBudget : scored;
+  const smartest = [...pool].sort((a, b) => b.aa_score - a.aa_score)[0];
+  const withSize = pool.filter(m => m.size_bytes != null);
+  const smallest = withSize.length
+    ? [...withSize].sort((a, b) => a.size_bytes - b.size_bytes).find(m => m.id !== smartest.id) || null
+    : null;
+  const pf = withSize.length >= 2 ? expPareto(withSize, m => m.size_bytes, m => m.aa_score) : [];
+  const balanced = pf.find(m => m.id !== smartest.id && (!smallest || m.id !== smallest.id)) || null;
+  const out = [{ m: smartest, tag: "Smartest (AA)", cls: "exp-pill-smartest" }];
+  if (balanced) out.push({ m: balanced, tag: "Balanced", cls: "exp-pill-balanced" });
+  if (smallest) out.push({ m: smallest, tag: "Smallest file", cls: "exp-pill-smallest" });
+  return out;
+}
+
+function expCloudSuggested(models) {
+  const pool = models.filter(m => m.aa_score != null && m.price_blended_per_m != null && m.price_blended_per_m > 0);
+  if (!pool.length) return [];
+  const smartest = [...pool].sort((a, b) => b.aa_score - a.aa_score)[0];
+  const cheapest = [...pool].sort((a, b) => a.price_blended_per_m - b.price_blended_per_m).find(m => m.id !== smartest.id) || null;
+  const pf = expPareto(pool, m => m.price_blended_per_m, m => m.aa_score);
+  const balanced = pf.find(m => m.id !== smartest.id && (!cheapest || m.id !== cheapest.id)) || null;
+  const out = [{ m: smartest, tag: "Smartest (AA)", cls: "exp-pill-smartest" }];
+  if (balanced) out.push({ m: balanced, tag: "Balanced", cls: "exp-pill-balanced" });
+  if (cheapest) out.push({ m: cheapest, tag: "Cheapest", cls: "exp-pill-smallest" });
+  return out;
+}
+
+function expFilterLocal(models) {
+  const ep = state.exp_picker;
+  const q = ep.local_query.trim().toLowerCase();
+  const target = expLocalTargetBytes();
+  return models.filter(m => {
+    if (ep.local_filter === "aa" && m.aa_score == null) return false;
+    if (ep.local_filter === "sized" && m.size_bytes == null) return false;
+    if (ep.local_filter === "fits" && !(m.size_bytes != null && target != null && m.size_bytes <= target)) return false;
+    if (q) {
+      const hay = `${m.name} ${m.creator || ""} ${m.slug || ""} ${m.quant || ""}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+}
+
+function expFilterCloud(models) {
+  const ep = state.exp_picker;
+  const q = ep.cloud_query.trim().toLowerCase();
+  const list = models.filter(m => {
+    if (ep.cloud_filter === "aa" && m.aa_score == null) return false;
+    if (ep.cloud_filter === "or" && !m.on_openrouter) return false;
+    if (ep.cloud_filter === "aa_only" && m.on_openrouter) return false;
+    if (q) {
+      const hay = `${m.name} ${m.creator || ""} ${m.slug || ""} ${m.openrouter_id || ""}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+  const cmpNullLast = (a, b, dir) => {
+    if (a == null && b == null) return 0;
+    if (a == null) return 1;
+    if (b == null) return -1;
+    return dir * (a - b);
+  };
+  return [...list].sort((a, b) => {
+    if (ep.cloud_sort === "price") {
+      return cmpNullLast(a.price_blended_per_m, b.price_blended_per_m, 1) || a.name.localeCompare(b.name);
+    }
+    if (ep.cloud_sort === "ctx") {
+      return cmpNullLast(a.context_length, b.context_length, -1) || a.name.localeCompare(b.name);
+    }
+    if (ep.cloud_sort === "name") return a.name.localeCompare(b.name);
+    return cmpNullLast(a.aa_score, b.aa_score, -1)
+      || cmpNullLast(a.price_blended_per_m, b.price_blended_per_m, 1)
+      || a.name.localeCompare(b.name);
+  });
+}
+
+function expBuildChartSvg(points, opts) {
+  const { xLabel, xFmt, logX, yMaxRaw, targetX, selId, sugIds } = opts;
+  const W = 640, H = 225, p = { l: 42, r: 18, t: 14, b: 30 }, pw = W - p.l - p.r, ph = H - p.t - p.b;
+  if (!points.length) {
+    return `<text x="${W/2}" y="${H/2}" text-anchor="middle" fill="#6e7681" font-size="12">No models have both real AA score and real ${esc(xLabel)} for this filter.</text>`;
+  }
+  const xs = points.map(pt => pt.x);
+  const ys = points.map(pt => pt.y);
+  const xMinRaw = Math.min(...xs);
+  const xMaxRaw = Math.max(...xs, targetX || 0);
+  const xLo = logX ? Math.max(0.01, xMinRaw * 0.8) : 0;
+  const xHi = logX ? Math.max(xLo * 2, xMaxRaw * 1.18) : Math.max(1, xMaxRaw * 1.08);
+  const yLo = Math.max(0, Math.floor((Math.min(...ys) - 2) / 5) * 5);
+  const yHi = Math.max(yLo + 5, Math.ceil((Math.max(yMaxRaw, ...ys) + 2) / 5) * 5);
+  const sx = v => logX
+    ? p.l + ((Math.log(Math.max(xLo, v)) - Math.log(xLo)) / (Math.log(xHi) - Math.log(xLo))) * pw
+    : p.l + ((v - xLo) / (xHi - xLo)) * pw;
+  const sy = v => p.t + ph - ((v - yLo) / (yHi - yLo)) * ph;
+
+  let o = `<defs>
+    <linearGradient id="exp-pg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#58a6ff" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#58a6ff" stop-opacity="0"/>
+    </linearGradient>
+  </defs>`;
+  if (targetX != null && targetX > 0 && targetX <= xHi) {
+    const tx = sx(targetX);
+    o += `<rect x="${p.l}" y="${p.t}" width="${Math.max(0, tx - p.l)}" height="${ph}" fill="rgba(63,185,80,0.045)"/>
+      <line x1="${tx}" y1="${p.t}" x2="${tx}" y2="${p.t + ph}" stroke="rgba(210,153,34,0.55)" stroke-dasharray="3 3"/>
+      <text x="${tx - 5}" y="${p.t + 11}" text-anchor="end" fill="#d29922" font-size="9.5">Target budget (${xFmt(targetX)})</text>`;
+  }
+  const yStep = (yHi - yLo) > 40 ? 10 : 5;
+  for (let y = yLo; y <= yHi; y += yStep) {
+    o += `<line x1="${p.l}" y1="${sy(y)}" x2="${p.l + pw}" y2="${sy(y)}" stroke="#21262d"/>
+      <text x="${p.l - 6}" y="${sy(y) + 3}" text-anchor="end" fill="#6e7681" font-size="10">${y}</text>`;
+  }
+  const ticks = logX
+    ? [0.05, 0.1, 0.25, 0.5, 1, 2, 5, 10, 20, 50].filter(t => t >= xLo && t <= xHi)
+    : Array.from({ length: 5 }, (_, i) => xLo + (i / 4) * (xHi - xLo));
+  ticks.forEach(t => {
+    o += `<text x="${sx(t)}" y="${H - 9}" text-anchor="middle" fill="#6e7681" font-size="10">${xFmt(t)}</text>`;
+  });
+
+  const pf = expPareto(points, pt => pt.x, pt => pt.y);
+  if (pf.length > 1) {
+    const line = pf.map(pt => `${sx(pt.x)},${sy(pt.y)}`).join(" L ");
+    o += `<path d="M ${sx(pf[0].x)},${p.t + ph} L ${line} L ${sx(pf[pf.length - 1].x)},${p.t + ph} Z" fill="url(#exp-pg)"/>
+      <path d="M ${line}" fill="none" stroke="#58a6ff" stroke-width="1.5" stroke-opacity="0.72"/>`;
+  }
+  points.forEach(pt => {
+    const cx = sx(pt.x), cy = sy(pt.y);
+    const sel = pt.id === selId;
+    const fill = pt.color || "#3fb950";
+    if (sel) o += `<circle cx="${cx}" cy="${cy}" r="10.5" fill="rgba(88,166,255,0.2)"/>`;
+    o += `<circle class="exp-pt" data-id="${esc(pt.id)}" cx="${cx}" cy="${cy}" r="${sel ? 6 : 4.3}" fill="${fill}" stroke="${sel ? "#58a6ff" : "#0a0d12"}" stroke-width="${sel ? 2.1 : 1.2}" style="cursor:pointer"/>`;
+    if (sel || sugIds.has(pt.id)) {
+      const end = cx > p.l + pw - 110;
+      o += `<text x="${cx + (end ? -8 : 8)}" y="${cy + 3.5}" text-anchor="${end ? "end" : "start"}" fill="${sel ? "#e6edf3" : "#8b949e"}" font-size="10.2" font-weight="${sel ? 600 : 400}" style="pointer-events:none">${esc(pt.name)}</text>`;
+    }
+  });
+  return o;
+}
+
+function renderExpPicker() {
+  const ep = state.exp_picker;
+  if (!ep.open) return;
+  const host = document.getElementById("exp-picker-body");
+  if (!host) return;
+  const activeEl = document.activeElement;
+  const keepSearchFocus = activeEl && activeEl.id === "exp-search-input";
+  const keepSelStart = keepSearchFocus ? activeEl.selectionStart : null;
+
+  const cat = ep.catalog;
+  const localAll = cat ? (cat.local_models || []) : [];
+  const cloudAll = cat ? (cat.cloud_models || []) : [];
+  const ramGb = state.ram_gb || (state.budget && state.budget.ram_gb) || null;
+  const chip = state.chip_brand || (state.budget && state.budget.chip_brand) || "";
+  const targetGb = (state.budget && state.budget.target_memory_gb) ? state.budget.target_memory_gb : null;
+  const targetBytes = expLocalTargetBytes();
+
+  if (localAll.length && !localAll.some(m => m.id === ep.local_sel)) {
+    const sug = expLocalSuggested(localAll);
+    ep.local_sel = (sug[0] && sug[0].m.id) || localAll[0].id;
+  }
+  if (cloudAll.length && !cloudAll.some(m => m.id === ep.cloud_sel)) {
+    const sug = expCloudSuggested(cloudAll);
+    ep.cloud_sel = (sug[0] && sug[0].m.id) || cloudAll[0].id;
+  }
+
+  const aaLocalScored = localAll.filter(m => m.aa_score != null).length;
+  const cloudScored = cloudAll.filter(m => m.aa_score != null).length;
+  const cloudOrCount = cloudAll.filter(m => m.on_openrouter).length;
+
+  let statusHtml = "";
+  if (ep.loading) {
+    statusHtml = `<div class="exp-status-pills"><span class="exp-stat-pill">Fetching live AA + OpenRouter + HF sizes…</span></div>`;
+  } else if (cat) {
+    const when = cat.fetched_at_ms ? new Date(cat.fetched_at_ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }) : "";
+    statusHtml = `<div class="exp-status-pills">
+      <span class="exp-stat-pill ${cat.aa_ok ? "ok" : "err"}" title="${esc(cat.aa_error || "artificialanalysis.ai/leaderboards/models")}">AA ${cat.aa_ok ? "live" : "failed"}</span>
+      <span class="exp-stat-pill ${cat.openrouter_ok ? "ok" : "err"}" title="${esc(cat.openrouter_error || "openrouter.ai/api/v1/models")}">OpenRouter ${cat.openrouter_ok ? "live" : "failed"}</span>
+      <span class="exp-hint">Local: ${localAll.length} (${aaLocalScored} AA-scored) · Cloud: ${cloudAll.length} (${cloudScored} AA-scored, ${cloudOrCount} OR)${when ? " · " + when : ""}</span>
+    </div>`;
+  }
+
+  let step2Html = "";
+  let step34Html = "";
+  let footSum = "Loading live catalogs…";
+  let chartPoints = [];
+
+  if (ep.mode === "local") {
+    const filtered = expFilterLocal(localAll);
+    const sugs = expLocalSuggested(filtered);
+    const sugIds = new Set(sugs.map(s => s.m.id));
+    const others = filtered.filter(m => !sugIds.has(m.id));
+    const sel = localAll.find(m => m.id === ep.local_sel) || filtered[0] || null;
+
+    if (ep.view === "list") {
+      const renderLocalRow = (m, s) => {
+        const over = m.size_bytes != null && targetBytes != null && m.size_bytes > targetBytes;
+        const dotCls = m.size_bytes == null ? "exp-dot-unk" : over ? "exp-dot-over" : "exp-dot-ok";
+        const scoreBadge = m.aa_score != null
+          ? `<span class="exp-pill exp-pill-aa">AA ${m.aa_score.toFixed(1)}</span>`
+          : `<span class="exp-pill exp-pill-muted">unscored</span>`;
+        const tagBadge = s ? `<span class="exp-pill ${s.cls}">${esc(s.tag)}</span>`
+          : over ? `<span class="exp-pill exp-pill-over">&gt; target</span>` : "";
+        return `<div class="exp-row ${sel && m.id === sel.id ? "selected" : ""} ${over ? "dim" : ""}" data-local-id="${esc(m.id)}">
+          <span class="exp-dot ${dotCls}"></span>
+          <div class="exp-row-main">
+            <span class="exp-row-name">${esc(m.name)}</span>
+            ${scoreBadge}
+            ${tagBadge}
+            ${m.quant ? `<span class="exp-row-sub">${esc(m.quant)}</span>` : ""}
+          </div>
+          <div class="exp-row-meta">
+            <span>${expFmtParams(m.parameters_b)}</span>
+            <span>${m.size_bytes != null ? expFmtBytes(m.size_bytes) : "size —"}</span>
+          </div>
+          <div class="exp-row-check">${sel && m.id === sel.id ? "✓" : ""}</div>
+        </div>`;
+      };
+      const showOthers = ep.local_show_all || !!ep.local_query.trim();
+      step2Html = `<div class="exp-list-wrap">
+        <div class="exp-toolbar">
+          <input class="exp-search" id="exp-search-input" placeholder="Search local models, creator, quant…" value="${esc(ep.local_query)}" />
+          <button class="exp-chip ${ep.local_filter === "all" ? "active" : ""}" data-lf="all">All (${localAll.length})</button>
+          <button class="exp-chip ${ep.local_filter === "aa" ? "active" : ""}" data-lf="aa">AA-scored (${aaLocalScored})</button>
+          <button class="exp-chip ${ep.local_filter === "sized" ? "active" : ""}" data-lf="sized">Known size</button>
+          <button class="exp-chip ${ep.local_filter === "fits" ? "active" : ""}" data-lf="fits">≤ Target</button>
+        </div>
+        <div class="exp-list-scroll">
+          ${ep.loading && !localAll.length ? `<div style="padding:20px;text-align:center;color:var(--text-dim);font-size:12px;">Fetching live Artificial Analysis &amp; Hugging Face data…</div>` : ""}
+          ${sugs.length ? `<div class="exp-list-sec"><span>Suggested (real AA scores only)</span><span>${sugs.length}</span></div>${sugs.map(s => renderLocalRow(s.m, s)).join("")}` : ""}
+          ${showOthers && others.length ? `<div class="exp-list-sec"><span>Other matching models</span><span>${others.length}</span></div>${others.map(m => renderLocalRow(m, null)).join("")}` : ""}
+          ${!ep.loading && !filtered.length ? `<div style="padding:18px;text-align:center;color:var(--text-dim);font-size:12px;">No matching local models.</div>` : ""}
+        </div>
+        ${!ep.local_query.trim() && others.length > 0 ? `<button class="exp-more-btn" id="exp-local-more">${ep.local_show_all ? "Hide other models ▴" : `Show all ${filtered.length} models (${others.length} more) ▾`}</button>` : ""}
+      </div>`;
+    } else {
+      const useSize = ep.local_axis === "size";
+      chartPoints = filtered
+        .filter(m => m.aa_score != null && (useSize ? m.size_bytes != null : m.parameters_b != null))
+        .map(m => ({
+          id: m.id,
+          name: m.name,
+          x: useSize ? m.size_bytes / (1024 * 1024 * 1024) : m.parameters_b,
+          y: m.aa_score,
+          color: (useSize && targetGb != null && (m.size_bytes / (1024 * 1024 * 1024)) > targetGb) ? "#f85149" : "#3fb950",
+          tip: `AA ${m.aa_score.toFixed(1)} · ${expFmtParams(m.parameters_b)} · ${m.size_bytes != null ? expFmtBytes(m.size_bytes) : "size unknown"}`,
+        }));
+      const omitted = filtered.length - chartPoints.length;
+      const svgInner = expBuildChartSvg(chartPoints, {
+        xLabel: useSize ? "download size (GB)" : "parameters (B)",
+        xFmt: v => useSize ? `${v.toFixed(0)} GB` : `${v.toFixed(0)}B`,
+        logX: false,
+        yMaxRaw: 25,
+        targetX: useSize ? targetGb : null,
+        selId: sel ? sel.id : null,
+        sugIds,
+      });
+      step2Html = `<div class="exp-chart-box">
+        <div class="exp-chart-top">
+          <span>Y: real AA Intelligence Index · X: ${useSize ? "real GGUF file size (GB)" : "real AA parameter count (B)"}</span>
+          <span>${chartPoints.length} plotted${omitted > 0 ? ` · ${omitted} omitted (missing real ${useSize ? "score or size" : "score or params"})` : ""}</span>
+        </div>
+        <svg class="exp-chart-svg" id="exp-svg" viewBox="0 0 640 225">${svgInner}</svg>
+        ${sugs.length ? `<div class="exp-chart-picks">${sugs.map(s => `<button class="exp-pick-btn ${sel && s.m.id === sel.id ? "selected" : ""}" data-local-id="${esc(s.m.id)}"><span class="exp-pick-name">${esc(s.m.name)}</span><span class="exp-pill ${s.cls}">${esc(s.tag)}</span></button>`).join("")}</div>` : ""}
+      </div>`;
+    }
+
+    const ctxOpts = [
+      { key: 8192, label: "8k", desc: "Short chats" },
+      { key: 16384, label: "16k", desc: "Everyday" },
+      { key: 32768, label: "32k", desc: "Long docs" },
+      { key: 65536, label: "64k", desc: "Huge context" },
+    ];
+    const fileGb = sel && sel.size_bytes != null ? sel.size_bytes / (1024 * 1024 * 1024) : null;
+    const scaleGb = Math.max(ramGb || 0, targetGb || 0, fileGb || 0, 1);
+    const barPct = fileGb != null ? Math.min(100, (fileGb / scaleGb) * 100) : 0;
+    const markPct = targetGb != null ? Math.min(100, (targetGb / scaleGb) * 100) : null;
+    const overTarget = fileGb != null && targetGb != null && fileGb > targetGb;
+
+    step34Html = `<div class="exp-divider"></div>
+      <div class="exp-step">
+        <div class="exp-step-head">
+          <div class="exp-step-label"><span class="exp-step-num">3</span><span class="exp-step-title">Context window</span></div>
+          <span class="exp-hint">Token count only — KV cache GB is not guessed here</span>
+        </div>
+        <div class="exp-ctx-grid">
+          ${ctxOpts.map(c => `<button class="exp-ctx-card ${ep.ctx === c.key ? "active" : ""}" data-ctx="${c.key}"><div class="exp-ctx-name">${c.label} tokens</div><div class="exp-ctx-desc">${c.desc}</div></button>`).join("")}
+        </div>
+      </div>
+      <div class="exp-divider"></div>
+      <div class="exp-step">
+        <div class="exp-step-head">
+          <div class="exp-step-label"><span class="exp-step-num">4</span><span class="exp-step-title">Real weights vs hardware budget</span></div>
+          <span class="exp-hint">${ramGb ? `${ramGb} GB unified memory${chip ? " · " + esc(chip) : ""}` : "Hardware unknown"}</span>
+        </div>
+        <div class="exp-summary">
+          ${sel ? `
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+              <div style="font-size:13.5px;font-weight:600;color:var(--text);">${esc(sel.name)} <span style="font-weight:400;color:var(--text-dim);font-size:11.5px;">(${esc(sel.source)})</span></div>
+              <div style="font-size:12px;color:${overTarget ? "#f85149" : "var(--text-muted)"};font-variant-numeric:tabular-nums;">
+                ${fileGb != null ? `Weights: <strong>${fileGb.toFixed(2)} GB</strong>` : "Weights: <strong>unknown</strong>"}
+                ${targetGb != null ? ` · Target budget: <strong>${targetGb.toFixed(1)} GB</strong>` : ""}
+              </div>
+            </div>
+            ${fileGb != null && ramGb ? `
+              <div class="exp-mem-track" title="Model weights file size vs total RAM (yellow line = Mink target budget)">
+                <div class="exp-mem-fill ${overTarget ? "over" : ""}" style="width:${barPct.toFixed(2)}%"></div>
+                ${markPct != null ? `<div class="exp-mem-mark" style="left:${markPct.toFixed(2)}%"></div>` : ""}
+              </div>
+              <div class="exp-hint">Bar shows actual GGUF file size vs ${ramGb} GB RAM. Yellow line = Mink target memory budget (${targetGb != null ? targetGb.toFixed(1) + " GB" : "—"}). KV cache, runtime, and macOS overhead are intentionally omitted rather than guessed.</div>
+            ` : `<div class="exp-hint">No verified GGUF file size was returned for this model yet — nothing guessed.</div>`}
+            <div class="exp-kv-grid">
+              <div class="exp-kv-cell"><div class="exp-kv-k">AA Index</div><div class="exp-kv-v">${sel.aa_score != null ? sel.aa_score.toFixed(1) : "—"}</div></div>
+              <div class="exp-kv-cell"><div class="exp-kv-k">Parameters</div><div class="exp-kv-v">${expFmtParams(sel.parameters_b)}</div></div>
+              <div class="exp-kv-cell"><div class="exp-kv-k">GGUF size</div><div class="exp-kv-v">${sel.size_bytes != null ? expFmtBytes(sel.size_bytes) : "—"}</div></div>
+              <div class="exp-kv-cell"><div class="exp-kv-k">Quant</div><div class="exp-kv-v">${esc(sel.quant || "—")}</div></div>
+            </div>
+          ` : `<div class="exp-hint">Select a model to inspect its real specs.</div>`}
+        </div>
+      </div>`;
+
+    if (sel) {
+      footSum = `<strong>${esc(sel.name)}</strong> · ${Math.round(ep.ctx / 1024)}k ctx · ${sel.size_bytes != null ? expFmtBytes(sel.size_bytes) : "size unknown"}`;
+    } else if (!ep.loading) {
+      footSum = "No local model selected";
+    }
+  } else {
+    const filtered = expFilterCloud(cloudAll);
+    const sugs = expCloudSuggested(filtered);
+    const sugIds = new Set(sugs.map(s => s.m.id));
+    const others = filtered.filter(m => !sugIds.has(m.id));
+    const sel = cloudAll.find(m => m.id === ep.cloud_sel) || filtered[0] || null;
+
+    if (ep.view === "list") {
+      const renderCloudRow = (m, s) => {
+        const scoreBadge = m.aa_score != null
+          ? `<span class="exp-pill exp-pill-aa">AA ${m.aa_score.toFixed(1)}</span>`
+          : `<span class="exp-pill exp-pill-muted">unscored</span>`;
+        const tagBadge = s ? `<span class="exp-pill ${s.cls}">${esc(s.tag)}</span>`
+          : !m.on_openrouter ? `<span class="exp-pill exp-pill-muted">AA only</span>` : "";
+        return `<div class="exp-row ${sel && m.id === sel.id ? "selected" : ""}" data-cloud-id="${esc(m.id)}">
+          <span class="exp-dot ${m.aa_score != null ? "exp-dot-ok" : "exp-dot-unk"}"></span>
+          <div class="exp-row-main">
+            <span class="exp-row-name">${esc(m.name)}</span>
+            ${scoreBadge}
+            ${tagBadge}
+            ${m.creator ? `<span class="exp-row-sub">${esc(m.creator)}</span>` : ""}
+          </div>
+          <div class="exp-row-meta">
+            <span>${expFmtCtx(m.context_length)}</span>
+            <span>${m.price_blended_per_m != null ? expFmtPrice(m.price_blended_per_m) + "/M" : "—"}</span>
+          </div>
+          <div class="exp-row-check">${sel && m.id === sel.id ? "✓" : ""}</div>
+        </div>`;
+      };
+      const showOthers = ep.cloud_show_all || !!ep.cloud_query.trim() || !sugs.length;
+      const limitOthers = ep.cloud_show_all || !!ep.cloud_query.trim() ? others : others.slice(0, 40);
+      step2Html = `<div class="exp-list-wrap">
+        <div class="exp-toolbar">
+          <input class="exp-search" id="exp-search-input" placeholder="Search cloud models, creator, slug…" value="${esc(ep.cloud_query)}" />
+          <button class="exp-chip ${ep.cloud_filter === "aa" ? "active" : ""}" data-cf="aa">AA-scored (${cloudScored})</button>
+          <button class="exp-chip ${ep.cloud_filter === "or" ? "active" : ""}" data-cf="or">OpenRouter (${cloudOrCount})</button>
+          <button class="exp-chip ${ep.cloud_filter === "aa_only" ? "active" : ""}" data-cf="aa_only">AA only</button>
+          <button class="exp-chip ${ep.cloud_filter === "all" ? "active" : ""}" data-cf="all">All (${cloudAll.length})</button>
+          <select id="exp-cloud-sort" style="background:#0a0d12;color:var(--text-muted);border:1px solid var(--border-subtle);border-radius:6px;padding:3px 6px;font-size:11px;font-family:var(--font);">
+            <option value="score" ${ep.cloud_sort === "score" ? "selected" : ""}>Sort: Score</option>
+            <option value="price" ${ep.cloud_sort === "price" ? "selected" : ""}>Sort: Price</option>
+            <option value="ctx" ${ep.cloud_sort === "ctx" ? "selected" : ""}>Sort: Context</option>
+            <option value="name" ${ep.cloud_sort === "name" ? "selected" : ""}>Sort: A–Z</option>
+          </select>
+        </div>
+        <div class="exp-list-scroll">
+          ${ep.loading && !cloudAll.length ? `<div style="padding:20px;text-align:center;color:var(--text-dim);font-size:12px;">Fetching live Artificial Analysis &amp; OpenRouter data…</div>` : ""}
+          ${sugs.length ? `<div class="exp-list-sec"><span>Suggested (real AA + real price)</span><span>${sugs.length}</span></div>${sugs.map(s => renderCloudRow(s.m, s)).join("")}` : ""}
+          ${showOthers && limitOthers.length ? `<div class="exp-list-sec"><span>${ep.cloud_show_all || ep.cloud_query.trim() ? "All matching models" : "Top matching models"}</span><span>${others.length}</span></div>${limitOthers.map(m => renderCloudRow(m, null)).join("")}` : ""}
+          ${!ep.loading && !filtered.length ? `<div style="padding:18px;text-align:center;color:var(--text-dim);font-size:12px;">No matching cloud models.</div>` : ""}
+        </div>
+        ${!ep.cloud_query.trim() && others.length > 0 ? `<button class="exp-more-btn" id="exp-cloud-more">${ep.cloud_show_all ? "Collapse list ▴" : `Show all ${filtered.length} models ▾`}</button>` : ""}
+      </div>`;
+    } else {
+      chartPoints = filtered
+        .filter(m => m.aa_score != null && m.price_blended_per_m != null && m.price_blended_per_m > 0)
+        .map(m => ({
+          id: m.id,
+          name: m.name,
+          x: m.price_blended_per_m,
+          y: m.aa_score,
+          color: m.on_openrouter ? "#3fb950" : "#58a6ff",
+          tip: `AA ${m.aa_score.toFixed(1)} · ${expFmtPrice(m.price_blended_per_m)}/M blended · ctx ${expFmtCtx(m.context_length)}`,
+        }));
+      const omitted = filtered.length - chartPoints.length;
+      const svgInner = expBuildChartSvg(chartPoints, {
+        xLabel: "blended price ($/1M)",
+        xFmt: v => `$${v < 1 ? v.toFixed(2) : v.toFixed(0)}`,
+        logX: true,
+        yMaxRaw: 50,
+        targetX: null,
+        selId: sel ? sel.id : null,
+        sugIds,
+      });
+      step2Html = `<div class="exp-chart-box">
+        <div class="exp-chart-top">
+          <span>Y: real AA Intelligence Index · X: real blended $/1M (log, 3×in + out ÷ 4)</span>
+          <span>${chartPoints.length} plotted${omitted > 0 ? ` · ${omitted} omitted (unscored or unpriced)` : ""}</span>
+        </div>
+        <svg class="exp-chart-svg" id="exp-svg" viewBox="0 0 640 225">${svgInner}</svg>
+        ${sugs.length ? `<div class="exp-chart-picks">${sugs.map(s => `<button class="exp-pick-btn ${sel && s.m.id === sel.id ? "selected" : ""}" data-cloud-id="${esc(s.m.id)}"><span class="exp-pick-name">${esc(s.m.name)}</span><span class="exp-pill ${s.cls}">${esc(s.tag)}</span></button>`).join("")}</div>` : ""}
+      </div>`;
+    }
+
+    step34Html = sel ? `<div class="exp-divider"></div>
+      <div class="exp-step">
+        <div class="exp-step-head">
+          <div class="exp-step-label"><span class="exp-step-num">3</span><span class="exp-step-title">Selected model pricing &amp; context</span></div>
+          <span class="exp-hint">Source: ${esc(sel.pricing_source || "none")}${sel.on_openrouter ? " · OpenRouter" : " · Not matched on OpenRouter"}</span>
+        </div>
+        <div class="exp-summary">
+          <div style="display:flex;align-items:baseline;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+            <div style="font-size:13.5px;font-weight:600;color:var(--text);">${esc(sel.name)}</div>
+            <div style="font-size:11.5px;color:var(--text-dim);font-family:var(--mono);">${esc(sel.openrouter_id || sel.slug)}</div>
+          </div>
+          <div class="exp-kv-grid">
+            <div class="exp-kv-cell"><div class="exp-kv-k">AA Index</div><div class="exp-kv-v">${sel.aa_score != null ? sel.aa_score.toFixed(1) : "—"}</div></div>
+            <div class="exp-kv-cell"><div class="exp-kv-k">In / Out ($/M)</div><div class="exp-kv-v">${expFmtPrice(sel.price_in_per_m)} / ${expFmtPrice(sel.price_out_per_m)}</div></div>
+            <div class="exp-kv-cell"><div class="exp-kv-k">Cache read</div><div class="exp-kv-v">${expFmtPrice(sel.price_cache_read_per_m)}</div></div>
+            <div class="exp-kv-cell"><div class="exp-kv-k">Context</div><div class="exp-kv-v">${expFmtCtx(sel.context_length)}</div></div>
+          </div>
+        </div>
+      </div>` : "";
+
+    if (sel) {
+      footSum = `<strong>${esc(sel.name)}</strong> · ${sel.aa_score != null ? "AA " + sel.aa_score.toFixed(1) : "unscored"} · ${sel.price_blended_per_m != null ? expFmtPrice(sel.price_blended_per_m) + "/M" : "price —"}`;
+    } else if (!ep.loading) {
+      footSum = "No cloud model selected";
+    }
+  }
+
+  host.innerHTML = `
+    <div class="exp-head">
+      <div>
+        <div class="exp-title-row">
+          <div class="exp-title">Choose a model</div>
+          <span class="exp-dev-badge">Experimental · No guessed numbers</span>
+        </div>
+        <div class="exp-sub">${ep.mode === "local"
+          ? `Real Artificial Analysis open-weights + curated/HF GGUF sizes${ramGb ? ` · ${ramGb} GB Mac${chip ? " (" + esc(chip) + ")" : ""}` : ""}`
+          : "Real Artificial Analysis scores + live OpenRouter catalog &amp; pricing"}</div>
+      </div>
+      <div style="display:flex;align-items:center;gap:6px;">
+        <button class="btn" id="exp-refresh-btn" ${ep.loading ? "disabled" : ""} style="padding:5px 10px;font-size:12px;">${ep.loading ? "Refreshing…" : "Refresh"}</button>
+        <button class="modal-close" id="exp-close-btn" title="Close">&times;</button>
+      </div>
+    </div>
+    <div class="exp-status-bar">${statusHtml}</div>
+    <div class="exp-body">
+      <div class="exp-step">
+        <div class="exp-step-label"><span class="exp-step-num">1</span><span class="exp-step-title">Where should it run?</span></div>
+        <div class="exp-mode-grid">
+          <button class="exp-mode-card ${ep.mode === "local" ? "active" : ""}" data-mode="local">
+            <div><div class="exp-mode-name">On this Mac</div><div class="exp-mode-desc">Private, offline, no API costs</div></div>
+            <div class="exp-mode-radio"></div>
+          </button>
+          <button class="exp-mode-card ${ep.mode === "cloud" ? "active" : ""}" data-mode="cloud">
+            <div><div class="exp-mode-name">In the cloud</div><div class="exp-mode-desc">Frontier models via API key</div></div>
+            <div class="exp-mode-radio"></div>
+          </button>
+        </div>
+      </div>
+      <div class="exp-divider"></div>
+      <div class="exp-step">
+        <div class="exp-step-head">
+          <div class="exp-step-label"><span class="exp-step-num">2</span><span class="exp-step-title">Pick a model</span></div>
+          <div style="display:flex;gap:6px;align-items:center;">
+            ${ep.mode === "local" && ep.view === "chart" ? `
+              <div class="exp-seg">
+                <button class="exp-seg-btn ${ep.local_axis === "size" ? "active" : ""}" data-laxis="size">vs Size</button>
+                <button class="exp-seg-btn ${ep.local_axis === "params" ? "active" : ""}" data-laxis="params">vs Params</button>
+              </div>` : ""}
+            <div class="exp-seg">
+              <button class="exp-seg-btn ${ep.view === "list" ? "active" : ""}" data-view="list">List</button>
+              <button class="exp-seg-btn ${ep.view === "chart" ? "active" : ""}" data-view="chart">Chart</button>
+            </div>
+          </div>
+        </div>
+        ${step2Html}
+      </div>
+      ${step34Html}
+    </div>
+    <div class="exp-foot">
+      <div class="exp-hint" style="font-size:12px;color:var(--text-muted);">${footSum}</div>
+      <button class="btn" id="exp-done-btn">Done</button>
+    </div>`;
+
+  // Wire controls
+  document.getElementById("exp-close-btn").onclick = closeExpPicker;
+  document.getElementById("exp-done-btn").onclick = closeExpPicker;
+  document.getElementById("exp-refresh-btn").onclick = () => {
+    ep.loading = true;
+    post("load_experimental_catalog");
+    renderExpPicker();
+  };
+  host.querySelectorAll("[data-mode]").forEach(b => b.onclick = () => {
+    ep.mode = b.dataset.mode;
+    renderExpPicker();
+  });
+  host.querySelectorAll("[data-view]").forEach(b => b.onclick = () => {
+    ep.view = b.dataset.view;
+    renderExpPicker();
+  });
+  host.querySelectorAll("[data-laxis]").forEach(b => b.onclick = () => {
+    ep.local_axis = b.dataset.laxis;
+    renderExpPicker();
+  });
+  host.querySelectorAll("[data-lf]").forEach(b => b.onclick = () => {
+    ep.local_filter = b.dataset.lf;
+    renderExpPicker();
+  });
+  host.querySelectorAll("[data-cf]").forEach(b => b.onclick = () => {
+    ep.cloud_filter = b.dataset.cf;
+    renderExpPicker();
+  });
+  host.querySelectorAll("[data-ctx]").forEach(b => b.onclick = () => {
+    ep.ctx = Number(b.dataset.ctx);
+    renderExpPicker();
+  });
+  host.querySelectorAll("[data-local-id]").forEach(el => el.onclick = () => {
+    ep.local_sel = el.dataset.localId;
+    renderExpPicker();
+  });
+  host.querySelectorAll("[data-cloud-id]").forEach(el => el.onclick = () => {
+    ep.cloud_sel = el.dataset.cloudId;
+    renderExpPicker();
+  });
+  const localMore = document.getElementById("exp-local-more");
+  if (localMore) localMore.onclick = () => { ep.local_show_all = !ep.local_show_all; renderExpPicker(); };
+  const cloudMore = document.getElementById("exp-cloud-more");
+  if (cloudMore) cloudMore.onclick = () => { ep.cloud_show_all = !ep.cloud_show_all; renderExpPicker(); };
+  const sortSel = document.getElementById("exp-cloud-sort");
+  if (sortSel) sortSel.onchange = () => { ep.cloud_sort = sortSel.value; renderExpPicker(); };
+  const searchIn = document.getElementById("exp-search-input");
+  if (searchIn) {
+    searchIn.oninput = () => {
+      if (ep.mode === "local") ep.local_query = searchIn.value;
+      else ep.cloud_query = searchIn.value;
+      renderExpPicker();
+    };
+    if (keepSearchFocus) {
+      searchIn.focus();
+      if (keepSelStart != null) searchIn.setSelectionRange(keepSelStart, keepSelStart);
+    }
+  }
+  const svgEl = document.getElementById("exp-svg");
+  const tip = document.getElementById("exp-tip");
+  if (svgEl && tip) {
+    const byId = new Map(chartPoints.map(pt => [pt.id, pt]));
+    svgEl.querySelectorAll(".exp-pt").forEach(ptEl => {
+      ptEl.onclick = () => {
+        if (ep.mode === "local") ep.local_sel = ptEl.dataset.id;
+        else ep.cloud_sel = ptEl.dataset.id;
+        renderExpPicker();
+      };
+      ptEl.onmousemove = e => {
+        const pt = byId.get(ptEl.dataset.id);
+        if (!pt) return;
+        tip.style.display = "block";
+        tip.style.left = Math.min(window.innerWidth - 220, e.clientX + 12) + "px";
+        tip.style.top = Math.max(8, e.clientY - 14) + "px";
+        tip.innerHTML = `<div style="font-weight:600;margin-bottom:2px;">${esc(pt.name)}</div><div style="color:var(--text-muted);">${esc(pt.tip)}</div>`;
+      };
+      ptEl.onmouseleave = () => { tip.style.display = "none"; };
+    });
+  }
+}
+
 window.pickWizModel = (id) => {
   state.wiz_selected_id = id;
   if (state.model_modal_open) renderModelModal(); else render();
 };
+
+function renderSidebarChatsHtml() {
+  const th = state.active_thread;
+  const visibleThreads = state.show_all_threads ? state.threads : state.threads.slice(0, 12);
+  const hiddenCount = Math.max(0, state.threads.length - visibleThreads.length);
+  const folderById = {};
+  for (const f of (state.folders || [])) folderById[f.id] = f;
+  return `
+    ${visibleThreads.map(t => {
+      const active = state.main_view === "chat" && th && th.meta.id === t.id;
+      const run = !!state.running_threads[t.id];
+      const f = t.folder_id ? folderById[t.folder_id] : null;
+      const isRen = state.renaming_thread_id === t.id;
+      return `<div class="th-item ${active ? "active" : ""}" onclick="${isRen ? "" : `selectThread('${esc(t.id)}')`}" ondblclick="event.stopPropagation();startRenameThread('${esc(t.id)}')" oncontextmenu="openThreadCtxMenu(event,'${esc(t.id)}')">
+        ${isRen
+          ? `<input class="th-rename-input" id="th-rename-inp" value="${esc(t.title)}" onclick="event.stopPropagation()" />`
+          : `<span class="th-title">${esc(t.title)}</span>`}
+        ${!isRen && run ? '<span class="dot-running"></span>' : (!isRen && f ? `<span class="th-tag">${esc(f.name)}</span>` : "")}
+      </div>`;
+    }).join("")}
+    ${hiddenCount > 0 ? `<button class="show-more" id="btn-show-more">Show ${hiddenCount} more</button>` : ""}
+  `;
+}
+
+function updateSidebarChatsDom() {
+  const el = document.getElementById("sidebar-chats-list");
+  if (!el) return false;
+  el.innerHTML = renderSidebarChatsHtml();
+  const sm = document.getElementById("btn-show-more");
+  if (sm) sm.onclick = () => { state.show_all_threads = true; updateSidebarChatsDom(); };
+  return true;
+}
 
 function render() {
   if (!state.config.setup_complete) {
@@ -3102,6 +4453,14 @@ function render() {
             <button class="btn" onclick="openModelModal()">Models &amp; Providers</button>
             <button class="btn" onclick="post('open_vault_finder')">Open ~/mink in Finder</button>
           </div>
+          ${inMinkCodeFolder ? `
+          <div style="border-top:1px solid var(--border-subtle);padding-top:14px;">
+            <div style="font-size:14px;font-weight:600;margin-bottom:8px;">Dev</div>
+            <div style="display:flex;gap:10px;flex-wrap:wrap;">
+              <button class="btn" onclick="state.main_view='chat';post('rerun_setup')">Launch First-Run Setup</button>
+              <button class="btn" onclick="openExpPicker()">Launch Experimental Model Picker</button>
+            </div>
+          </div>` : ""}
         </div>
       </div>`;
   } else {
@@ -3142,11 +4501,32 @@ function render() {
               const answer = m.role === "assistant" ? splitThinking(m.content).answer : m.content;
               const msgKey = `${th ? th.meta.id : "t"}-${idx}`;
               const enterCls = state.entering_msg_key === msgKey ? " msg-enter" : "";
+              const editingHere = !!(th && state.editing_msg_tid === th.meta.id && state.editing_msg_idx === idx);
+              const dimmedCls = (th && state.editing_msg_tid === th.meta.id && state.editing_msg_idx != null && idx > state.editing_msg_idx) ? " dimmed" : "";
               if (m.role === "user") {
-                return `<div class="msg user${enterCls}" id="msg-${idx}"><div class="msg-body">${renderMarkdown(answer)}</div></div>`;
+                if (editingHere) {
+                  const wStyle = state.editing_msg_w ? ` style="width:${state.editing_msg_w}px"` : "";
+                  const hStyle = state.editing_msg_h ? ` style="height:${state.editing_msg_h}px"` : "";
+                  return `
+                    <div class="msg-user-wrap editing" id="msg-${idx}">
+                      <div class="msg-edit-box"${wStyle}>
+                        <textarea class="msg-edit-ta" id="msg-edit-ta" rows="1"${hStyle}>${esc(state.editing_msg_text)}</textarea>
+                      </div>
+                      <div class="msg-edit-foot">
+                        <button type="button" class="msg-act-btn" onclick="cancelEditMsg()">Cancel</button>
+                        <button type="button" class="msg-act-btn msg-edit-save" id="btn-save-edit" ${state.editing_msg_text.trim() ? "" : "disabled"} onclick="saveEditMsg()">Save &amp; send</button>
+                      </div>
+                    </div>`;
+                }
+                const canEdit = !isRunning;
+                return `
+                  <div class="msg-user-wrap${dimmedCls}" id="msg-${idx}">
+                    <div class="msg user${enterCls}"><div class="msg-body">${renderMarkdown(answer)}</div></div>
+                    ${canEdit ? `<div class="msg-actions"><button type="button" class="msg-act-btn" onclick="startEditMsg(${idx})">Edit</button></div>` : ""}
+                  </div>`;
               }
               return `
-              <div class="msg assistant${enterCls}" id="msg-${idx}">
+              <div class="msg assistant${enterCls}${dimmedCls}" id="msg-${idx}">
                 ${renderSavedTrace(m, msgKey, idx)}
                 ${renderSavedTodosHtml(m, msgKey, idx)}
                 ${answer ? `<div class="msg-body">${renderMarkdown(answer)}</div>` : ""}
@@ -3259,19 +4639,7 @@ function render() {
         <div class="sb-scroll">
           <div class="sb-group">
             <div class="sb-section"><span>CHATS</span></div>
-            ${visibleThreads.map(t => {
-              const active = state.main_view === "chat" && th && th.meta.id === t.id;
-              const run = !!state.running_threads[t.id];
-              const f = t.folder_id ? folderById[t.folder_id] : null;
-              const isRen = state.renaming_thread_id === t.id;
-              return `<div class="th-item ${active ? "active" : ""}" onclick="${isRen ? "" : `selectThread('${esc(t.id)}')`}" ondblclick="event.stopPropagation();startRenameThread('${esc(t.id)}')" oncontextmenu="openThreadCtxMenu(event,'${esc(t.id)}')">
-                ${isRen
-                  ? `<input class="th-rename-input" id="th-rename-inp" value="${esc(t.title)}" onclick="event.stopPropagation()" />`
-                  : `<span class="th-title">${esc(t.title)}</span>`}
-                ${!isRen && run ? '<span class="dot-running"></span>' : (!isRen && f ? `<span class="th-tag">${esc(f.name)}</span>` : "")}
-              </div>`;
-            }).join("")}
-            ${hiddenCount > 0 ? `<button class="show-more" id="btn-show-more">Show ${hiddenCount} more</button>` : ""}
+            <div id="sidebar-chats-list">${renderSidebarChatsHtml()}</div>
           </div>
           <div class="sb-divider"></div>
           <div class="sb-group">
@@ -3371,6 +4739,25 @@ function render() {
       post("save_agents", { content: state.agents_text });
     };
   } else {
+    const editTa = document.getElementById("msg-edit-ta");
+    if (editTa) {
+      const minH = state.editing_msg_h || 0;
+      editTa.style.height = "auto";
+      editTa.style.height = Math.min(360, Math.max(minH, editTa.scrollHeight)) + "px";
+      editTa.focus();
+      editTa.setSelectionRange(editTa.value.length, editTa.value.length);
+      const saveBtn = document.getElementById("btn-save-edit");
+      editTa.addEventListener("input", () => {
+        state.editing_msg_text = editTa.value;
+        if (saveBtn) saveBtn.disabled = !editTa.value.trim();
+        editTa.style.height = "auto";
+        editTa.style.height = Math.min(360, editTa.scrollHeight) + "px";
+      });
+      editTa.addEventListener("keydown", (e) => {
+        if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); cancelEditMsg(); }
+        else if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); saveEditMsg(); }
+      });
+    }
     const comp = document.getElementById("composer");
     const slash = document.getElementById("slash-menu");
     if (prevDraft) {
@@ -3378,7 +4765,7 @@ function render() {
       comp.style.height = "auto";
       comp.style.height = Math.min(180, comp.scrollHeight) + "px";
     }
-    if (prevFocus || state.focus_composer) {
+    if ((!editTa && prevFocus) || (!editTa && state.focus_composer)) {
       comp.focus();
       state.focus_composer = false;
       if (prevFocus && prevSelStart != null && prevSelEnd != null) {
@@ -3431,7 +4818,15 @@ function render() {
       }
     });
     comp.addEventListener("paste", (e) => {
-      handleClipboardFiles(e.clipboardData);
+      if (handleClipboardFiles(e.clipboardData)) {
+        e.preventDefault();
+        return;
+      }
+      const txt = e.clipboardData ? e.clipboardData.getData("text/plain") : "";
+      if (isLargePaste(txt)) {
+        e.preventDefault();
+        attachPastedText(txt);
+      }
     });
     const attachBtn = document.getElementById("btn-attach");
     if (attachBtn) attachBtn.onclick = (e) => { e.stopPropagation(); post("pick_attachment"); };
@@ -3567,6 +4962,45 @@ window.copyMsg = (idx, btn) => {
   }
 };
 
+window.startEditMsg = (idx) => {
+  const th = state.active_thread;
+  if (!th || state.running_threads[th.meta.id]) return;
+  const m = th.messages[idx];
+  if (!m || m.role !== "user") return;
+  const wrap = document.getElementById(`msg-${idx}`);
+  const bubble = wrap ? wrap.querySelector(".msg.user") : null;
+  const body = bubble ? bubble.querySelector(".msg-body") : null;
+  state.editing_msg_w = bubble ? Math.ceil(bubble.getBoundingClientRect().width) : null;
+  state.editing_msg_h = body ? Math.ceil(body.getBoundingClientRect().height) : null;
+  state.editing_msg_tid = th.meta.id;
+  state.editing_msg_idx = idx;
+  state.editing_msg_text = m.content || "";
+  render();
+};
+
+window.cancelEditMsg = () => {
+  state.editing_msg_tid = null;
+  state.editing_msg_idx = null;
+  state.editing_msg_text = "";
+  state.editing_msg_w = null;
+  state.editing_msg_h = null;
+  render();
+};
+
+window.saveEditMsg = () => {
+  const tid = state.editing_msg_tid;
+  const idx = state.editing_msg_idx;
+  const text = (state.editing_msg_text || "").trim();
+  if (!tid || idx == null || !text) return;
+  state.editing_msg_tid = null;
+  state.editing_msg_idx = null;
+  state.editing_msg_text = "";
+  state.editing_msg_w = null;
+  state.editing_msg_h = null;
+  state.auto_scroll = true;
+  post("edit_message", { thread_id: tid, message_index: idx, text });
+};
+
 window.pickSkill = (name) => {
   const comp = document.getElementById("composer");
   if (comp) {
@@ -3624,6 +5058,7 @@ window.popQueuedToComposer = (tid, idx) => {
 };
 
 document.getElementById("model-modal-overlay").onclick = () => closeModelModal();
+document.getElementById("exp-picker-overlay").onclick = () => closeExpPicker();
 document.getElementById("palette-overlay").onclick = () => document.getElementById("palette-overlay").classList.add("hidden");
 document.addEventListener("mousedown", (e) => {
   if (e.button === 0 && e.target.closest(".drag-region") && !e.target.closest("button, a, input, textarea")) {
@@ -3767,11 +5202,15 @@ window.addEventListener("keydown", (e) => {
           if (!handledImg && active.id === "composer" && navigator.clipboard.readText) {
             const txt = await navigator.clipboard.readText();
             if (txt) {
-              const s = active.selectionStart ?? active.value.length;
-              const en = active.selectionEnd ?? active.value.length;
-              active.value = active.value.slice(0, s) + txt + active.value.slice(en);
-              active.selectionStart = active.selectionEnd = s + txt.length;
-              active.dispatchEvent(new Event("input"));
+              if (isLargePaste(txt)) {
+                attachPastedText(txt);
+              } else {
+                const s = active.selectionStart ?? active.value.length;
+                const en = active.selectionEnd ?? active.value.length;
+                active.value = active.value.slice(0, s) + txt + active.value.slice(en);
+                active.selectionStart = active.selectionEnd = s + txt.length;
+                active.dispatchEvent(new Event("input"));
+              }
             }
           }
         }).catch(() => {});
@@ -3783,6 +5222,7 @@ window.addEventListener("keydown", (e) => {
     closeHeaderPopover();
     closeThreadCtxMenu();
     closeModelModal();
+    closeExpPicker();
     closeLightbox();
     return;
   }
@@ -3793,7 +5233,7 @@ window.addEventListener("keydown", (e) => {
   }
   // Keyboard-first approvals when composer is empty or unfocused
   const palOpen = !document.getElementById("palette-overlay").classList.contains("hidden");
-  const modalOpen = state.model_modal_open || (lb && !lb.classList.contains("hidden"));
+  const modalOpen = state.model_modal_open || state.exp_picker.open || (lb && !lb.classList.contains("hidden"));
   if (!palOpen && !modalOpen && !state.renaming_thread_id && state.pending_approvals.length > 0) {
     const ae = document.activeElement;
     const typing = ae && (ae.tagName === "TEXTAREA" || ae.tagName === "INPUT") && String(ae.value || "").length > 0;
@@ -4011,6 +5451,14 @@ function renderTodoDockHtml(tv) {
   const activeIdx = todos.findIndex(t => t.status === "in_progress");
   let countIdx = activeIdx;
   if (countIdx === -1) countIdx = todos.findIndex(t => t.status === "failed");
+  if (countIdx === -1) {
+    for (let i = todos.length - 1; i >= 0; i--) {
+      if (todos[i].status === "done" || todos[i].status === "skipped") {
+        countIdx = i;
+        break;
+      }
+    }
+  }
   if (countIdx === -1) countIdx = 0;
   const countLabel = activeIdx !== -1 ? `${activeIdx + 1} / ${total}` : `${doneCount} / ${total}`;
   return `<div class="todo-dock">
@@ -4146,6 +5594,13 @@ window.__minkEvent = (ev) => {
         : (state.drafts || {});
       Object.assign(state, ev.state);
       state.drafts = nextDrafts;
+      if (!state.active_thread || state.active_thread.meta.id !== state.editing_msg_tid) {
+        state.editing_msg_tid = null;
+        state.editing_msg_idx = null;
+        state.editing_msg_text = "";
+        state.editing_msg_w = null;
+        state.editing_msg_h = null;
+      }
       render();
       break;
     }
@@ -4170,6 +5625,15 @@ window.__minkEvent = (ev) => {
       state.oauth_in_flight = ev.oauth_in_flight || null;
       if (state.model_modal_open) renderModelModal();
       else if (!state.config.setup_complete) render();
+      break;
+    case "experimental_catalog_loading":
+      state.exp_picker.loading = !!ev.loading;
+      if (state.exp_picker.open) renderExpPicker();
+      break;
+    case "experimental_catalog_loaded":
+      state.exp_picker.loading = false;
+      state.exp_picker.catalog = ev.catalog || null;
+      if (state.exp_picker.open) renderExpPicker();
       break;
     case "provider_balance":
       state.provider_balance = ev.balance || null;
@@ -4233,6 +5697,13 @@ window.__minkEvent = (ev) => {
       state.running_threads[ev.thread_id] = true;
       state.live_turn_starts[ev.thread_id] = (ev.view && ev.view.started_at_ms) || Date.now();
       clearLiveTraceState(ev.thread_id);
+      if (state.editing_msg_tid === ev.thread_id) {
+        state.editing_msg_tid = null;
+        state.editing_msg_idx = null;
+        state.editing_msg_text = "";
+        state.editing_msg_w = null;
+        state.editing_msg_h = null;
+      }
       state.auto_scroll = true;
       if (state.active_thread && state.active_thread.meta.id === ev.thread_id) {
         state.active_thread = ev.thread;
@@ -4254,7 +5725,7 @@ window.__minkEvent = (ev) => {
       state.live_turn_starts[ev.thread_id] = (ev.view && ev.view.started_at_ms) || Date.now();
       clearLiveTraceState(ev.thread_id);
       state.auto_scroll = true;
-      if (!state.active_thread || state.active_thread.meta.id !== ev.thread_id) {
+      if (ev.replace_messages || !state.active_thread || state.active_thread.meta.id !== ev.thread_id) {
         state.active_thread = ev.thread;
       } else {
         state.active_thread.meta = ev.thread.meta;
@@ -4403,15 +5874,44 @@ window.__minkEvent = (ev) => {
         render();
       }
       break;
-    case "vault_updated":
+    case "vault_updated": {
+      const onlyThreads = !!(ev.threads && ev.agents_text == null && !ev.skills && !ev.config);
       if (ev.agents_text != null) state.agents_text = ev.agents_text;
       if (ev.threads) state.threads = ev.threads;
       if (ev.skills) state.skills = ev.skills;
       if (ev.config) state.config = ev.config;
+      if (onlyThreads && state.config.setup_complete && state.main_view === "chat" && updateSidebarChatsDom()) {
+        break;
+      }
       render();
       break;
+    }
+    case "sync_state": {
+      if (ev.threads) state.threads = ev.threads;
+      if (ev.running_threads) state.running_threads = ev.running_threads;
+      if (ev.turn_views) state.turn_views = ev.turn_views;
+      if (ev.active_thread !== undefined) state.active_thread = ev.active_thread;
+      if (!state.editing_msg_tid && !state.renaming_thread_id) {
+        render();
+      }
+      break;
+    }
   }
 };
+
+let hiddenAt = 0;
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "hidden") {
+    hiddenAt = Date.now();
+  } else if (document.visibilityState === "visible") {
+    if (hiddenAt && Date.now() - hiddenAt >= 5000) {
+      hiddenAt = 0;
+      post("sync_state");
+    } else {
+      hiddenAt = 0;
+    }
+  }
+});
 
 window.pickHit = (kind, rel, title) => {
   document.getElementById("palette-overlay").classList.add("hidden");

@@ -3,6 +3,7 @@ pub mod anthropic;
 pub mod catalog;
 pub mod cloud_catalog;
 pub mod context;
+pub mod experimental_catalog;
 pub mod llama_local;
 pub mod oauth;
 pub mod openai;
@@ -20,6 +21,9 @@ pub use catalog::{
     recommended_embed_model, system_chip_brand, system_ram_gb,
 };
 pub use cloud_catalog::{CloudModelChoice, discover_cloud_catalog, select_cloud_choices};
+pub use experimental_catalog::{
+    ExpCloudModel, ExpLocalModel, ExperimentalCatalog, discover_experimental_catalog,
+};
 pub use context::{
     CompactStats, compact_messages, compact_messages_detailed, estimate_messages_tokens,
     estimate_tokens,
@@ -206,6 +210,124 @@ mod tests {
         let c2 = parse_tool_calls(&o2);
         assert_eq!(c2.len(), 1);
         assert_eq!(c2[0].name, "web_search");
+    }
+
+    #[test]
+    fn muse_native_atem_and_leaked_kv_regression() {
+        let tools = vec![ToolDefinition {
+            name: "generate_image".into(),
+            description: "Generate an image.".into(),
+            parameters: serde_json::json!({
+                "type": "object",
+                "properties": {
+                    "prompt": { "type": "string" },
+                    "aspect_ratio": { "type": "string" }
+                },
+                "required": ["prompt"]
+            }),
+        }];
+        let msgs = vec![
+            ChatMessage {
+                role: Role::System,
+                content: "Be concise.".into(),
+                tool_calls: vec![],
+                tool_call_id: None,
+            },
+            ChatMessage {
+                role: Role::User,
+                content: "Draw mockups".into(),
+                tool_calls: vec![],
+                tool_call_id: None,
+            },
+            ChatMessage {
+                role: Role::Assistant,
+                content: String::new(),
+                tool_calls: vec![ToolCall {
+                    id: "tc_1".into(),
+                    name: "generate_image".into(),
+                    arguments: r#"{"prompt":"cat","aspect_ratio":"16:9"}"#.into(),
+                }],
+                tool_call_id: None,
+            },
+            ChatMessage {
+                role: Role::Tool,
+                content: "saved media/1.png".into(),
+                tool_calls: vec![],
+                tool_call_id: Some("tc_1".into()),
+            },
+        ];
+
+        // Prompt matches Muse Glimmer's native atem template (no conflicting <tool_call> instructions)
+        let prompt = format_prompt_for_format(ChatFormat::Muse, &msgs, &tools);
+        assert!(prompt.contains("<atem:function_calls>"));
+        assert!(!prompt.contains("<tool_call>"));
+        assert!(prompt.contains("# Valid recipients:"));
+        assert!(prompt.contains("<|start|>assistant to=generate_image<|message|><atem:function_calls>"));
+        assert!(prompt.contains("<atem:parameter name=\"prompt\">cat</atem:parameter>"));
+        assert!(prompt.contains("<|start|>tool generate_image<|message|><tool_output name=\"generate_image\">\nsaved media/1.png\n</tool_output><|eot|>"));
+
+        // Exact leaked Muse Glimmer output from the bug report, fed in small chunks
+        let leaked = concat!(
+            "generate_image<|message|>prompt=\"Clean dark-mode UI\"\n",
+            "aspect_ratio=\"16:9\"\n",
+            "generate_image<|message|>generate_image<|message|>prompt=\"Modern dark panel\"\n",
+            "aspect_ratio=\"16:9\"\n",
+            "generate_image<|message|>prompt=\"Minimal \\\"Raycast\\\" popover\"\n",
+            "aspect_ratio=\"16:9\""
+        );
+        let mut norm = StreamNormalizer::new_with_tools(ChatFormat::Muse, &["generate_image"]);
+        let mut out = String::new();
+        for ch in leaked.as_bytes().chunks(7) {
+            let s = std::str::from_utf8(ch).unwrap();
+            let (piece, stop) = norm.push(s);
+            out.push_str(&piece);
+            if stop {
+                break;
+            }
+        }
+        out.push_str(&norm.finish());
+        assert!(!out.contains("<|message|>"), "leaked marker in: {out}");
+        let calls = parse_tool_calls(&out);
+        assert_eq!(calls.len(), 3, "expected 3 tool calls, got: {calls:?}");
+        assert!(calls.iter().all(|c| c.name == "generate_image"));
+        let a0: serde_json::Value = serde_json::from_str(&calls[0].arguments).unwrap();
+        let a1: serde_json::Value = serde_json::from_str(&calls[1].arguments).unwrap();
+        let a2: serde_json::Value = serde_json::from_str(&calls[2].arguments).unwrap();
+        assert_eq!(a0["prompt"], "Clean dark-mode UI");
+        assert_eq!(a0["aspect_ratio"], "16:9");
+        assert_eq!(a1["prompt"], "Modern dark panel");
+        assert_eq!(a2["prompt"], "Minimal \"Raycast\" popover");
+
+        // Native <atem:function_calls> inside to=<tool><|message|>
+        // Parameter values in Muse's atem format are raw text (not XML-escaped); attribute names are escaped.
+        let native = concat!(
+            " to=self<|message|>I'll generate an image.<|eom|>",
+            "<|start|>assistant to=generate_image<|message|>",
+            "<atem:function_calls>\n",
+            "<atem:invoke name=\"generate_image\">\n",
+            "<atem:parameter name=\"prompt\">A \"minimal\" logo & icon</atem:parameter>\n",
+            "<atem:parameter name=\"aspect_ratio\">1:1</atem:parameter>\n",
+            "</atem:invoke>\n",
+            "</atem:function_calls><|eot|>"
+        );
+        let mut norm_native = StreamNormalizer::new_with_tools(ChatFormat::Muse, &["generate_image"]);
+        let (n_out, n_stop) = norm_native.push(native);
+        assert!(n_stop);
+        let n_calls = parse_tool_calls(&n_out);
+        assert_eq!(n_calls.len(), 1);
+        assert_eq!(n_calls[0].name, "generate_image");
+        let n_args: serde_json::Value = serde_json::from_str(&n_calls[0].arguments).unwrap();
+        assert_eq!(n_args["prompt"], "A \"minimal\" logo & icon");
+        assert_eq!(n_args["aspect_ratio"], "1:1");
+
+        // Bare <atem:function_calls> outside recipient routing is also parsed
+        let bare_atem = "<atem:function_calls>\n<atem:invoke name=\"web_search\">\n<atem:parameter name=\"query\">rust</atem:parameter>\n<atem:parameter name=\"limit\">5</atem:parameter>\n<atem:parameter name=\"meta\">{\"k\":true}</atem:parameter>\n</atem:invoke>\n</atem:function_calls>";
+        let b_calls = parse_tool_calls(bare_atem);
+        assert_eq!(b_calls.len(), 1);
+        let b_args: serde_json::Value = serde_json::from_str(&b_calls[0].arguments).unwrap();
+        assert_eq!(b_args["query"], "rust");
+        assert_eq!(b_args["limit"], "5");
+        assert_eq!(b_args["meta"], serde_json::json!({"k": true}));
     }
 
     #[test]

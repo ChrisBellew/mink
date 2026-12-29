@@ -67,15 +67,37 @@ impl LlmProvider for AnthropicProvider {
                 body["tools"] = Value::Array(tools);
             }
 
-            let resp = self
+            let cancel_send = req.cancel.clone();
+            let send_fut = self
                 .client
                 .post("https://api.anthropic.com/v1/messages")
                 .header("x-api-key", &self.api_key)
                 .header("anthropic-version", "2023-06-01")
                 .header("content-type", "application/json")
                 .json(&body)
-                .send()
-                .await?;
+                .send();
+            let resp = tokio::select! {
+                res = send_fut => res?,
+                _ = tokio::time::sleep(std::time::Duration::from_secs(60)) => {
+                    let _ = tx
+                        .send(StreamEvent::Error(
+                            "Anthropic request timed out waiting for headers".into(),
+                        ))
+                        .await;
+                    return Ok(rx);
+                }
+                _ = async {
+                    loop {
+                        if cancel_send.load(Ordering::Relaxed) {
+                            break;
+                        }
+                        tokio::time::sleep(std::time::Duration::from_millis(80)).await;
+                    }
+                } => {
+                    let _ = tx.send(StreamEvent::Done).await;
+                    return Ok(rx);
+                }
+            };
 
             if !resp.status().is_success() {
                 let status = resp.status();
@@ -96,18 +118,37 @@ impl LlmProvider for AnthropicProvider {
                 let mut real_completion_tokens: Option<usize> = None;
                 let mut tool_blocks: HashMap<usize, (String, String, String)> = HashMap::new();
                 let mut thinking_blocks: HashMap<usize, bool> = HashMap::new();
+                let mut stop_reason: Option<String> = None;
+                let mut saw_message_stop = false;
+                let mut last_meaningful_data = Instant::now();
+                let mut saw_meaningful_data = false;
 
                 loop {
                     if req.cancel.load(Ordering::Relaxed) {
                         break;
                     }
+                    let idle_limit =
+                        std::time::Duration::from_secs(if saw_meaningful_data { 90 } else { 75 });
+                    let remaining = idle_limit.saturating_sub(last_meaningful_data.elapsed());
+                    if remaining.is_zero() {
+                        let _ = tx
+                            .send(StreamEvent::Error(
+                                "Anthropic stream timed out waiting for data".into(),
+                            ))
+                            .await;
+                        return;
+                    }
                     let next_chunk = tokio::select! {
-                        c = tokio::time::timeout(std::time::Duration::from_secs(180), stream.next()) => {
+                        c = tokio::time::timeout(remaining, stream.next()) => {
                             match c {
                                 Ok(Some(item)) => item,
                                 Ok(None) => break,
                                 Err(_) => {
-                                    let _ = tx.send(StreamEvent::Error("stream timed out".into())).await;
+                                    let _ = tx
+                                        .send(StreamEvent::Error(
+                                            "Anthropic stream timed out waiting for data".into(),
+                                        ))
+                                        .await;
                                     return;
                                 }
                             }
@@ -142,6 +183,19 @@ impl LlmProvider for AnthropicProvider {
                             continue;
                         };
                         let ev_type = val["type"].as_str().unwrap_or("");
+                        if matches!(
+                            ev_type,
+                            "message_start"
+                                | "message_delta"
+                                | "content_block_start"
+                                | "content_block_delta"
+                                | "content_block_stop"
+                                | "message_stop"
+                                | "error"
+                        ) {
+                            last_meaningful_data = Instant::now();
+                            saw_meaningful_data = true;
+                        }
                         match ev_type {
                             "message_start" => {
                                 let usage = &val["message"]["usage"];
@@ -159,6 +213,11 @@ impl LlmProvider for AnthropicProvider {
                                 }
                             }
                             "message_delta" => {
+                                if let Some(sr) = val["delta"]["stop_reason"].as_str()
+                                    && !sr.is_empty()
+                                {
+                                    stop_reason = Some(sr.to_string());
+                                }
                                 if let Some(out_tok) = val["usage"]["output_tokens"].as_u64() {
                                     real_completion_tokens = Some(out_tok as usize);
                                 }
@@ -238,6 +297,19 @@ impl LlmProvider for AnthropicProvider {
                                 }
                             }
                             "message_stop" => {
+                                saw_message_stop = true;
+                                if stop_reason.as_deref() == Some("refusal")
+                                    && completion_chunks == 0
+                                    && tool_blocks.is_empty()
+                                {
+                                    let _ = tx
+                                        .send(StreamEvent::Error(
+                                            "Anthropic refused to complete the response (stop_reason: refusal)"
+                                                .into(),
+                                        ))
+                                        .await;
+                                    return;
+                                }
                                 let elapsed = start.elapsed().as_secs_f32().max(0.01);
                                 let final_completion =
                                     real_completion_tokens.unwrap_or(completion_chunks);
@@ -251,7 +323,23 @@ impl LlmProvider for AnthropicProvider {
                                         reasoning_tokens: None,
                                     })
                                     .await;
-                                let _ = tx.send(StreamEvent::Done).await;
+                                if !thinking_blocks.is_empty() {
+                    thinking_blocks.clear();
+                    let _ = tx.send(StreamEvent::TextDelta("</think>".to_string())).await;
+                }
+                if !req.cancel.load(Ordering::Relaxed)
+                    && !saw_message_stop
+                    && completion_chunks == 0
+                    && tool_blocks.is_empty()
+                {
+                    let _ = tx
+                        .send(StreamEvent::Error(
+                            "Anthropic stream closed unexpectedly before message_stop".into(),
+                        ))
+                        .await;
+                    return;
+                }
+                let _ = tx.send(StreamEvent::Done).await;
                                 return;
                             }
                             "error" => {
@@ -266,6 +354,22 @@ impl LlmProvider for AnthropicProvider {
                     }
                 }
 
+                if !thinking_blocks.is_empty() {
+                    thinking_blocks.clear();
+                    let _ = tx.send(StreamEvent::TextDelta("</think>".to_string())).await;
+                }
+                if !req.cancel.load(Ordering::Relaxed)
+                    && !saw_message_stop
+                    && completion_chunks == 0
+                    && tool_blocks.is_empty()
+                {
+                    let _ = tx
+                        .send(StreamEvent::Error(
+                            "Anthropic stream closed unexpectedly before message_stop".into(),
+                        ))
+                        .await;
+                    return;
+                }
                 let _ = tx.send(StreamEvent::Done).await;
             });
 

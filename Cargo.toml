@@ -6,6 +6,7 @@ members = [
     "crates/mink-llm",
     "crates/mink-tools",
     "crates/mink-agent",
+    "crates/mink-eval",
     "crates/mink-app",
 ]
 default-members = ["crates/mink-app"]

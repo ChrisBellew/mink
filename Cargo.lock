@@ -1777,6 +1777,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "mink-eval"
+version = "0.2.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "dirs 6.0.0",
+ "mink-agent",
+ "mink-index",
+ "mink-llm",
+ "mink-vault",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "mink-index"
 version = "0.2.0"
 dependencies = [

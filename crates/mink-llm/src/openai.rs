@@ -165,7 +165,30 @@ impl LlmProvider for OpenAiProvider {
             for (k, v) in &self.extra_headers {
                 req_builder = req_builder.header(k.as_str(), v.as_str());
             }
-            let resp = req_builder.send().await?;
+            let cancel_send = req.cancel.clone();
+            let resp = tokio::select! {
+                res = req_builder.send() => res?,
+                _ = tokio::time::sleep(std::time::Duration::from_secs(60)) => {
+                    let _ = tx
+                        .send(StreamEvent::Error(format!(
+                            "{} request timed out waiting for headers",
+                            self.provider_label
+                        )))
+                        .await;
+                    return Ok(rx);
+                }
+                _ = async {
+                    loop {
+                        if cancel_send.load(Ordering::Relaxed) {
+                            break;
+                        }
+                        tokio::time::sleep(std::time::Duration::from_millis(80)).await;
+                    }
+                } => {
+                    let _ = tx.send(StreamEvent::Done).await;
+                    return Ok(rx);
+                }
+            };
 
             if !resp.status().is_success() {
                 let status = resp.status();
@@ -189,13 +212,33 @@ impl LlmProvider for OpenAiProvider {
                 let mut cost_usd: Option<f64> = None;
                 let mut in_reasoning = false;
                 let mut emitted_content_tail_nl = true;
+                let mut last_finish_reason: Option<String> = None;
+                let mut last_native_finish_reason: Option<String> = None;
+                let mut refusal_text = String::new();
+                let mut emitted_visible_content = false;
+                let mut last_meaningful_data = Instant::now();
+                let mut saw_meaningful_data = false;
 
                 loop {
                     if req.cancel.load(Ordering::Relaxed) {
                         break;
                     }
+                    let idle_limit =
+                        std::time::Duration::from_secs(if saw_meaningful_data { 90 } else { 75 });
+                    let remaining = idle_limit.saturating_sub(last_meaningful_data.elapsed());
+                    if remaining.is_zero() {
+                        if in_reasoning {
+                            let _ = tx.send(StreamEvent::TextDelta("</think>".into())).await;
+                        }
+                        let _ = tx
+                            .send(StreamEvent::Error(format!(
+                                "{provider_label} stream timed out waiting for data"
+                            )))
+                            .await;
+                        return;
+                    }
                     let next_chunk = tokio::select! {
-                        c = tokio::time::timeout(std::time::Duration::from_secs(180), stream.next()) => {
+                        c = tokio::time::timeout(remaining, stream.next()) => {
                             match c {
                                 Ok(Some(item)) => item,
                                 Ok(None) => break,
@@ -203,7 +246,11 @@ impl LlmProvider for OpenAiProvider {
                                     if in_reasoning {
                                         let _ = tx.send(StreamEvent::TextDelta("</think>".into())).await;
                                     }
-                                    let _ = tx.send(StreamEvent::Error("stream timed out".into())).await;
+                                    let _ = tx
+                                        .send(StreamEvent::Error(format!(
+                                            "{provider_label} stream timed out waiting for data"
+                                        )))
+                                        .await;
                                     return;
                                 }
                             }
@@ -238,6 +285,30 @@ impl LlmProvider for OpenAiProvider {
                             continue;
                         };
                         if data == "[DONE]" {
+                            match check_terminal_stream_state(
+                                &provider_label,
+                                last_finish_reason.as_deref(),
+                                last_native_finish_reason.as_deref(),
+                                emitted_visible_content,
+                                !pending_tools.is_empty(),
+                                &refusal_text,
+                            ) {
+                                Err(msg) => {
+                                    if in_reasoning {
+                                        let _ = tx.send(StreamEvent::TextDelta("</think>".into())).await;
+                                    }
+                                    let _ = tx.send(StreamEvent::Error(msg)).await;
+                                    return;
+                                }
+                                Ok(Some(refusal)) => {
+                                    if in_reasoning {
+                                        in_reasoning = false;
+                                        let _ = tx.send(StreamEvent::TextDelta("</think>".into())).await;
+                                    }
+                                    let _ = tx.send(StreamEvent::TextDelta(refusal)).await;
+                                }
+                                Ok(None) => {}
+                            }
                             if in_reasoning {
                                 let _ = tx.send(StreamEvent::TextDelta("</think>".into())).await;
                             }
@@ -266,6 +337,10 @@ impl LlmProvider for OpenAiProvider {
                             return;
                         }
                         if let Ok(val) = serde_json::from_str::<Value>(data) {
+                            if is_meaningful_sse_chunk(&val) {
+                                last_meaningful_data = Instant::now();
+                                saw_meaningful_data = true;
+                            }
                             if let Some(err_obj) = val.get("error")
                                 && !err_obj.is_null()
                             {
@@ -279,6 +354,30 @@ impl LlmProvider for OpenAiProvider {
                                     )))
                                     .await;
                                 return;
+                            }
+                            if let Some(choice_err) = val["choices"][0].get("error")
+                                && !choice_err.is_null()
+                            {
+                                if in_reasoning {
+                                    let _ = tx.send(StreamEvent::TextDelta("</think>".into())).await;
+                                }
+                                let detail = extract_error_message(&val["choices"][0].to_string());
+                                let _ = tx
+                                    .send(StreamEvent::Error(format!(
+                                        "{provider_label} stream error — {detail}"
+                                    )))
+                                    .await;
+                                return;
+                            }
+                            if let Some(fr) = val["choices"][0]["finish_reason"].as_str()
+                                && !fr.is_empty()
+                            {
+                                last_finish_reason = Some(fr.to_string());
+                            }
+                            if let Some(nfr) = val["choices"][0]["native_finish_reason"].as_str()
+                                && !nfr.is_empty()
+                            {
+                                last_native_finish_reason = Some(nfr.to_string());
                             }
                             if let Some(usage) = val.get("usage")
                                 && usage.is_object()
@@ -338,6 +437,11 @@ impl LlmProvider for OpenAiProvider {
                                 completion_chunks += 1;
                                 let _ = tx.send(StreamEvent::TextDelta(rt)).await;
                             }
+                            if let Some(refusal) = delta["refusal"].as_str()
+                                && !refusal.is_empty()
+                            {
+                                refusal_text.push_str(refusal);
+                            }
                             if let Some(txt) = delta["content"].as_str()
                                 && !txt.is_empty()
                             {
@@ -345,6 +449,7 @@ impl LlmProvider for OpenAiProvider {
                                     in_reasoning = false;
                                     let _ = tx.send(StreamEvent::TextDelta("</think>".into())).await;
                                 }
+                                emitted_visible_content = true;
                                 emitted_content_tail_nl = txt.ends_with('\n');
                                 completion_chunks += 1;
                                 let _ = tx.send(StreamEvent::TextDelta(txt.to_string())).await;
@@ -371,6 +476,32 @@ impl LlmProvider for OpenAiProvider {
                                 }
                             }
                         }
+                    }
+                }
+                if !req.cancel.load(Ordering::Relaxed) {
+                    match check_terminal_stream_state(
+                        &provider_label,
+                        last_finish_reason.as_deref(),
+                        last_native_finish_reason.as_deref(),
+                        emitted_visible_content,
+                        !pending_tools.is_empty(),
+                        &refusal_text,
+                    ) {
+                        Err(msg) => {
+                            if in_reasoning {
+                                let _ = tx.send(StreamEvent::TextDelta("</think>".into())).await;
+                            }
+                            let _ = tx.send(StreamEvent::Error(msg)).await;
+                            return;
+                        }
+                        Ok(Some(refusal)) => {
+                            if in_reasoning {
+                                in_reasoning = false;
+                                let _ = tx.send(StreamEvent::TextDelta("</think>".into())).await;
+                            }
+                            let _ = tx.send(StreamEvent::TextDelta(refusal)).await;
+                        }
+                        Ok(None) => {}
                     }
                 }
                 if in_reasoning {
@@ -405,6 +536,60 @@ impl LlmProvider for OpenAiProvider {
             Ok(rx)
         })
     }
+}
+
+fn is_meaningful_sse_chunk(val: &Value) -> bool {
+    if val.get("error").is_some_and(|e| !e.is_null())
+        || val["choices"][0].get("error").is_some_and(|e| !e.is_null())
+        || val.get("usage").is_some_and(Value::is_object)
+        || val["choices"][0]["finish_reason"]
+            .as_str()
+            .is_some_and(|s| !s.is_empty())
+    {
+        return true;
+    }
+    let delta = &val["choices"][0]["delta"];
+    delta["content"].as_str().is_some_and(|s| !s.is_empty())
+        || delta["reasoning"].as_str().is_some_and(|s| !s.is_empty())
+        || delta["reasoning_content"]
+            .as_str()
+            .is_some_and(|s| !s.is_empty())
+        || delta["reasoning_details"]
+            .as_array()
+            .is_some_and(|a| !a.is_empty())
+        || delta["refusal"].as_str().is_some_and(|s| !s.is_empty())
+        || delta["tool_calls"]
+            .as_array()
+            .is_some_and(|a| !a.is_empty())
+}
+
+fn check_terminal_stream_state(
+    provider_label: &str,
+    finish_reason: Option<&str>,
+    native_finish_reason: Option<&str>,
+    emitted_visible_content: bool,
+    has_pending_tools: bool,
+    refusal_text: &str,
+) -> Result<Option<String>, String> {
+    if finish_reason == Some("error") {
+        let detail = native_finish_reason
+            .filter(|n| !n.is_empty() && *n != "error")
+            .map(|n| format!(" ({n})"))
+            .unwrap_or_default();
+        return Err(format!("{provider_label} stream ended with error{detail}"));
+    }
+    if finish_reason == Some("content_filter") && !emitted_visible_content && !has_pending_tools {
+        if !refusal_text.trim().is_empty() {
+            return Ok(Some(refusal_text.trim().to_string()));
+        }
+        return Err(format!(
+            "{provider_label} blocked the response (content_filter)"
+        ));
+    }
+    if !emitted_visible_content && !has_pending_tools && !refusal_text.trim().is_empty() {
+        return Ok(Some(refusal_text.trim().to_string()));
+    }
+    Ok(None)
 }
 
 pub async fn fetch_openrouter_balance(api_key: &str) -> Result<ProviderBalance> {
@@ -592,5 +777,59 @@ mod tests {
         assert!(msgs[1]["content"].is_string());
         assert_eq!(msgs[2]["content"][0]["cache_control"]["type"], "ephemeral");
         assert!(msgs[3]["content"].is_string());
+    }
+
+    #[test]
+    fn terminal_stream_state_handles_error_filter_and_refusal() {
+        let err = check_terminal_stream_state(
+            "OpenRouter",
+            Some("error"),
+            Some("upstream_timeout"),
+            false,
+            false,
+            "",
+        )
+        .unwrap_err();
+        assert!(err.contains("stream ended with error"));
+        assert!(err.contains("upstream_timeout"));
+
+        let cf = check_terminal_stream_state(
+            "OpenRouter",
+            Some("content_filter"),
+            None,
+            false,
+            false,
+            "",
+        )
+        .unwrap_err();
+        assert!(cf.contains("content_filter"));
+
+        let ref_ok = check_terminal_stream_state(
+            "OpenRouter",
+            Some("stop"),
+            None,
+            false,
+            false,
+            "I cannot help with that.",
+        )
+        .unwrap();
+        assert_eq!(ref_ok.as_deref(), Some("I cannot help with that."));
+
+        assert_eq!(
+            check_terminal_stream_state("OpenRouter", Some("stop"), None, true, false, "").unwrap(),
+            None
+        );
+    }
+
+    #[test]
+    fn meaningful_sse_chunk_ignores_empty_keepalives() {
+        let empty = json!({"choices": [{"delta": {"content": ""}, "finish_reason": null}]});
+        assert!(!is_meaningful_sse_chunk(&empty));
+
+        let text = json!({"choices": [{"delta": {"content": "hi"}, "finish_reason": null}]});
+        assert!(is_meaningful_sse_chunk(&text));
+
+        let usage = json!({"usage": {"prompt_tokens": 10, "completion_tokens": 2}});
+        assert!(is_meaningful_sse_chunk(&usage));
     }
 }
