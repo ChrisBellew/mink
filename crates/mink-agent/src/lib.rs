@@ -829,6 +829,12 @@ async fn run_turn_loop_with_options(
         } else {
             let round_had_hidden_reasoning =
                 round_usage.is_some_and(|(_, _, _, rt)| rt.unwrap_or(0) > 0);
+            let round_completion_tokens = round_usage.map(|(_, ct, _, _)| ct).unwrap_or(0);
+            let hit_output_limit = round_completion_tokens + 16 >= options.max_tokens
+                || round_usage.is_some_and(|(pt, ct, _, _)| pt + ct + 16 >= max_context_tokens);
+            let unclosed_think = mink_llm::parse_think_tags(&round_text, false)
+                .open_thought
+                .is_some();
             if !clean_round_text.is_empty() {
                 if !assistant_msg.content.is_empty() {
                     assistant_msg.content.push_str("\n\n");
@@ -841,8 +847,10 @@ async fn run_turn_loop_with_options(
             {
                 if empty_round_retries < 1 {
                     empty_round_retries += 1;
-                    let nudge = if round_had_thought {
-                        "Your previous response ran out of output tokens while thinking. Proceed directly with the tool call or final answer now."
+                    let nudge = if round_had_thought && (hit_output_limit || unclosed_think) {
+                        "Your previous response ran out of tokens while thinking before producing a tool call or final answer. Proceed directly with the tool call or final answer now."
+                    } else if round_had_thought {
+                        "Your previous response contained only thinking with no tool call or final answer. Emit your next tool call or final answer now."
                     } else {
                         "Your previous response returned no text or tool calls. Continue and provide your answer (or next tool call) now."
                     };
@@ -862,8 +870,12 @@ async fn run_turn_loop_with_options(
                     total_thinking_ms,
                     turn_started.elapsed().as_millis() as u64,
                 );
-                let err_msg = if round_had_thought {
-                    "Model stopped after thinking without producing a response or tool call (output token limit reached)."
+                let err_msg = if round_had_thought && hit_output_limit {
+                    "Model stopped after thinking without producing a response or tool call (context or output token limit reached)."
+                } else if round_had_thought && unclosed_think {
+                    "Model stopped inside an unclosed thinking block without producing a response or tool call."
+                } else if round_had_thought {
+                    "Model stopped after thinking without producing a response or tool call."
                 } else if round_had_hidden_reasoning {
                     "Model stopped after internal reasoning without producing a response or tool call."
                 } else {
@@ -2338,6 +2350,59 @@ mod tests {
         }
         let t = final_thread.expect("turn finished after retry");
         assert!(t.messages[1].content.contains("Recovered!"));
+    }
+
+    #[tokio::test]
+    async fn think_only_short_response_reports_non_limit_error() {
+        struct ThinkOnlyLlm;
+        impl LlmProvider for ThinkOnlyLlm {
+            fn model_name(&self) -> String {
+                "think-only".into()
+            }
+            fn stream_completion(
+                &self,
+                _req: CompletionRequest,
+            ) -> Pin<Box<dyn Future<Output = Result<mpsc::Receiver<StreamEvent>>> + Send + '_>> {
+                Box::pin(async move {
+                    let (tx, rx) = mpsc::channel(8);
+                    let _ = tx
+                        .send(StreamEvent::TextDelta("<think>short thought</think>".into()))
+                        .await;
+                    let _ = tx
+                        .send(StreamEvent::Usage {
+                            prompt_tokens: 1000,
+                            completion_tokens: 81,
+                            tok_per_sec: 16.0,
+                            cost_usd: None,
+                            cached_prompt_tokens: Some(900),
+                            reasoning_tokens: None,
+                        })
+                        .await;
+                    let _ = tx.send(StreamEvent::Done).await;
+                    Ok(rx)
+                })
+            }
+        }
+
+        let dir = tempdir().unwrap();
+        let vault = Vault::new(dir.path());
+        vault.ensure_layout().unwrap();
+        let index = Arc::new(RwLock::new(HybridIndex::default()));
+        let runtime = AgentRuntime::new(vault.clone(), index);
+        let thread = vault.new_thread("Think Only");
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        runtime.spawn_turn(thread, "Hi".into(), Arc::new(ThinkOnlyLlm), 8192, tx);
+
+        let mut got_err = None;
+        while let Some(ev) = rx.recv().await {
+            if let AgentEvent::TurnError { error, .. } = ev {
+                got_err = Some(error);
+                break;
+            }
+        }
+        let err = got_err.expect("expected TurnError");
+        assert!(err.contains("stopped after thinking"), "got: {err}");
+        assert!(!err.contains("output token limit reached"), "got: {err}");
     }
 
     #[tokio::test]
