@@ -895,10 +895,20 @@ async fn run_turn_loop_with_options(
         });
 
         let mut round_records: Vec<ToolCallRecord> = Vec::new();
+        let mut seen_this_round: std::collections::HashSet<String> =
+            std::collections::HashSet::new();
         for tc in round_calls {
             if cancel.load(Ordering::Relaxed) && !steer_now.load(Ordering::Relaxed) {
                 break;
             }
+            let call_key = format!("{}:{}", tc.name, tc.arguments.trim());
+            // Collapse exact duplicate `update_todos` calls within the same round so a
+            // stuttering model cannot flood history or trigger a fake loop storm.
+            if tc.name == "update_todos" && !seen_this_round.insert(call_key.clone()) {
+                continue;
+            }
+            seen_this_round.insert(call_key.clone());
+
             let _ = event_tx.send(AgentEvent::ToolStart {
                 thread_id: thread_id.clone(),
                 call: tc.clone(),
@@ -909,7 +919,6 @@ async fn run_turn_loop_with_options(
             } else {
                 serde_json::from_str(&tc.arguments)
             };
-            let call_key = format!("{}:{}", tc.name, tc.arguments.trim());
             let call_count = recent_call_counts.entry(call_key).or_insert(0);
             *call_count += 1;
 
@@ -1051,9 +1060,14 @@ async fn run_turn_loop_with_options(
                     history_output.push_str("\n\n[Note: You have already read this file several times in this turn. Avoid re-reading and proceed to make your edits or give your final response.]");
                 }
             } else if matches!(tc.name.as_str(), "edit_file" | "write_file")
-                && let Some(ref p) = tc_path
+                && !outcome.is_error
             {
-                file_read_counts.remove(p);
+                if let Some(ref p) = tc_path {
+                    file_read_counts.remove(p);
+                }
+                // A successful file edit changes workspace state, so previously run shell
+                // commands (e.g. re-running tests) should not trip duplicate-call detection.
+                recent_call_counts.retain(|k, _| !k.starts_with("run_shell:"));
             }
 
             let record = ToolCallRecord {
@@ -2403,6 +2417,134 @@ mod tests {
         let err = got_err.expect("expected TurnError");
         assert!(err.contains("stopped after thinking"), "got: {err}");
         assert!(!err.contains("output token limit reached"), "got: {err}");
+    }
+
+    #[tokio::test]
+    async fn duplicate_update_todos_in_same_round_are_deduped_and_edit_resets_shell_loop_counter() {
+        struct StormLlm(std::sync::atomic::AtomicUsize);
+        impl LlmProvider for StormLlm {
+            fn model_name(&self) -> String {
+                "storm".into()
+            }
+            fn stream_completion(
+                &self,
+                _req: CompletionRequest,
+            ) -> Pin<Box<dyn Future<Output = Result<mpsc::Receiver<StreamEvent>>> + Send + '_>> {
+                let n = self.0.fetch_add(1, Ordering::Relaxed);
+                Box::pin(async move {
+                    let (tx, rx) = mpsc::channel(16);
+                    match n {
+                        0 => {
+                            let args = r#"{"steps":[{"title":"Step 1","status":"done"}]}"#;
+                            for i in 0..5 {
+                                let _ = tx
+                                    .send(StreamEvent::ToolCall(ToolCall {
+                                        id: format!("t{i}"),
+                                        name: "update_todos".into(),
+                                        arguments: args.into(),
+                                    }))
+                                    .await;
+                            }
+                            let _ = tx
+                                .send(StreamEvent::ToolCall(ToolCall {
+                                    id: "w1".into(),
+                                    name: "write_file".into(),
+                                    arguments: r#"{"path":"a.txt","content":"v1"}"#.into(),
+                                }))
+                                .await;
+                            let _ = tx
+                                .send(StreamEvent::ToolCall(ToolCall {
+                                    id: "s1".into(),
+                                    name: "run_shell".into(),
+                                    arguments: r#"{"command":"test -f a.txt"}"#.into(),
+                                }))
+                                .await;
+                        }
+                        1 => {
+                            let _ = tx
+                                .send(StreamEvent::ToolCall(ToolCall {
+                                    id: "w2".into(),
+                                    name: "write_file".into(),
+                                    arguments: r#"{"path":"a.txt","content":"v2"}"#.into(),
+                                }))
+                                .await;
+                            let _ = tx
+                                .send(StreamEvent::ToolCall(ToolCall {
+                                    id: "s2".into(),
+                                    name: "run_shell".into(),
+                                    arguments: r#"{"command":"test -f a.txt"}"#.into(),
+                                }))
+                                .await;
+                        }
+                        2 => {
+                            let _ = tx
+                                .send(StreamEvent::ToolCall(ToolCall {
+                                    id: "w3".into(),
+                                    name: "write_file".into(),
+                                    arguments: r#"{"path":"a.txt","content":"v3"}"#.into(),
+                                }))
+                                .await;
+                            let _ = tx
+                                .send(StreamEvent::ToolCall(ToolCall {
+                                    id: "s3".into(),
+                                    name: "run_shell".into(),
+                                    arguments: r#"{"command":"test -f a.txt"}"#.into(),
+                                }))
+                                .await;
+                        }
+                        _ => {
+                            let _ = tx.send(StreamEvent::TextDelta("Done".into())).await;
+                        }
+                    }
+                    let _ = tx.send(StreamEvent::Done).await;
+                    Ok(rx)
+                })
+            }
+        }
+
+        let dir = tempdir().unwrap();
+        let vault = Vault::new(dir.path());
+        vault.ensure_layout().unwrap();
+        let ws = dir.path().join("ws");
+        std::fs::create_dir_all(&ws).unwrap();
+        let mut cfg = Config::default();
+        cfg.folders.push(mink_vault::MountedFolder {
+            id: "f1".into(),
+            name: "ws".into(),
+            path: ws.to_string_lossy().into_owned(),
+        });
+        cfg.save(&vault.config_path()).unwrap();
+        let mut thread = vault.new_thread("Storm");
+        thread.meta.folder_id = Some("f1".into());
+        thread.meta.auto_approve = true;
+
+        let index = Arc::new(RwLock::new(HybridIndex::default()));
+        let runtime = AgentRuntime::new(vault, index);
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        runtime.spawn_turn(
+            thread,
+            "Go".into(),
+            Arc::new(StormLlm(std::sync::atomic::AtomicUsize::new(0))),
+            8192,
+            tx,
+        );
+
+        let mut final_thread = None;
+        while let Some(ev) = rx.recv().await {
+            if let AgentEvent::TurnFinished { thread, .. } = ev {
+                final_thread = Some(thread);
+                break;
+            }
+        }
+        let t = final_thread.expect("turn finished");
+        let tcs = &t.messages[1].tool_calls;
+        let todo_calls = tcs.iter().filter(|c| c.name == "update_todos").count();
+        assert_eq!(todo_calls, 1, "expected 1 deduped update_todos, got {todo_calls}");
+        let shell_errors = tcs
+            .iter()
+            .filter(|c| c.name == "run_shell" && c.is_error)
+            .count();
+        assert_eq!(shell_errors, 0, "expected shell loop counter to reset after writes");
     }
 
     #[tokio::test]
