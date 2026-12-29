@@ -916,6 +916,9 @@ async fn run_turn_loop_with_options(
                         let tool_ctx = ToolContext {
                             vault: vault.clone(),
                             index: index.clone(),
+                            workspace_root: active_folder
+                                .as_ref()
+                                .map(|f| std::path::PathBuf::from(&f.path)),
                         };
 
                         let policy_res = if let Some(level) = thread.meta.trust_level {

@@ -35,7 +35,10 @@ pub fn evaluate_trust_policy(
     ) {
         let path_str = args["path"].as_str().unwrap_or("");
         if !path_str.is_empty() {
-            let resolved = normalize_lexical(&crate::resolve_path(path_str));
+            let resolved = normalize_lexical(&crate::resolve_path_with_base(
+                path_str,
+                ctx.workspace_root.as_deref(),
+            ));
             if is_sensitive_path(&resolved) {
                 match effective_level {
                     TrustLevel::ReadOnly => {
@@ -76,11 +79,11 @@ pub fn evaluate_trust_policy(
             | "skill_create" => PolicyDecision::Allow,
             "write_file" | "edit_file" => {
                 let path_str = args["path"].as_str().unwrap_or("");
-                let in_skills = is_within_dir(path_str, &ctx.skills_dir);
+                let in_skills = is_within_dir(path_str, &ctx.skills_dir, ctx.workspace_root.as_deref());
                 let in_workspace = ctx
                     .workspace_root
                     .as_ref()
-                    .is_some_and(|w| is_within_dir(path_str, w));
+                    .is_some_and(|w| is_within_dir(path_str, w, ctx.workspace_root.as_deref()));
                 if in_skills || in_workspace {
                     PolicyDecision::Allow
                 } else {
@@ -101,8 +104,8 @@ pub fn evaluate_trust_policy(
     }
 }
 
-fn is_within_dir(path_str: &str, dir: &Path) -> bool {
-    let p = crate::resolve_path(path_str);
+fn is_within_dir(path_str: &str, dir: &Path, base: Option<&Path>) -> bool {
+    let p = crate::resolve_path_with_base(path_str, base);
     let norm = normalize_lexical(&p);
     let dir_norm = normalize_lexical(dir);
     norm.starts_with(&dir_norm)

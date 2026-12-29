@@ -22,6 +22,7 @@ pub use policy::{
 pub struct ToolContext {
     pub vault: Vault,
     pub index: Arc<RwLock<HybridIndex>>,
+    pub workspace_root: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone)]
@@ -48,7 +49,7 @@ impl ToolOutcome {
 
 pub fn tool_definitions() -> Vec<ToolDefinition> {
     vec![
-        def("read_file", "Read a file's contents (optionally line-bounded).", json!({
+        def("read_file", "Read a file's contents (optionally line-bounded). Relative paths resolve against the active folder.", json!({
             "type": "object",
             "properties": {
                 "path": {"type": "string"},
@@ -87,7 +88,7 @@ pub fn tool_definitions() -> Vec<ToolDefinition> {
             },
             "required": ["pattern"]
         })),
-        def("run_shell", "Run a shell command on the user's filesystem (defaults to $HOME unless cwd is given).", json!({
+        def("run_shell", "Run a shell command (defaults to the active folder when set, otherwise $HOME, unless cwd is given).", json!({
             "type": "object",
             "properties": {
                 "command": {"type": "string"},
@@ -240,7 +241,10 @@ async fn execute_inner(name: &str, args: &Value, ctx: &ToolContext) -> Result<To
         "generate_image" => image_gen::generate_image(args, &ctx.vault).await,
         "render_html" => html_artifact::render_html(args, &ctx.vault).await,
         "read_file" => {
-            let p = resolve_path(args["path"].as_str().unwrap_or(""));
+            let p = resolve_path_with_base(
+                args["path"].as_str().unwrap_or(""),
+                ctx.workspace_root.as_deref(),
+            );
             let start = args["start_line"].as_u64().unwrap_or(1).max(1) as usize;
             let end = args["end_line"].as_u64().map(|v| v as usize);
             tokio::task::spawn_blocking(move || -> Result<ToolOutcome> {
@@ -271,7 +275,10 @@ async fn execute_inner(name: &str, args: &Value, ctx: &ToolContext) -> Result<To
             .await?
         }
         "write_file" => {
-            let p = resolve_path(args["path"].as_str().unwrap_or(""));
+            let p = resolve_path_with_base(
+                args["path"].as_str().unwrap_or(""),
+                ctx.workspace_root.as_deref(),
+            );
             let content = args["content"].as_str().unwrap_or("").to_string();
             tokio::task::spawn_blocking(move || -> Result<ToolOutcome> {
                 if let Some(parent) = p.parent() {
@@ -284,7 +291,10 @@ async fn execute_inner(name: &str, args: &Value, ctx: &ToolContext) -> Result<To
             .await?
         }
         "edit_file" => {
-            let p = resolve_path(args["path"].as_str().unwrap_or(""));
+            let p = resolve_path_with_base(
+                args["path"].as_str().unwrap_or(""),
+                ctx.workspace_root.as_deref(),
+            );
             let old_text = args["old_text"].as_str().unwrap_or("").to_string();
             let new_text = args["new_text"].as_str().unwrap_or("").to_string();
             tokio::task::spawn_blocking(move || -> Result<ToolOutcome> {
@@ -299,8 +309,12 @@ async fn execute_inner(name: &str, args: &Value, ctx: &ToolContext) -> Result<To
             .await?
         }
         "list_dir" => {
-            let raw_p = args["path"].as_str().unwrap_or("~");
-            let p = resolve_path(raw_p);
+            let raw_p = args["path"].as_str().unwrap_or("");
+            let p = if raw_p.trim().is_empty() {
+                ctx.workspace_root.clone().unwrap_or_else(home_dir)
+            } else {
+                resolve_path_with_base(raw_p, ctx.workspace_root.as_deref())
+            };
             tokio::task::spawn_blocking(move || -> Result<ToolOutcome> {
                 let mut entries = Vec::new();
                 for entry in std::fs::read_dir(&p)? {
@@ -322,8 +336,10 @@ async fn execute_inner(name: &str, args: &Value, ctx: &ToolContext) -> Result<To
         "search_files" => {
             let pattern = args["pattern"].as_str().unwrap_or("").to_string();
             let root = match args["path"].as_str() {
-                Some(p) if !p.is_empty() => resolve_path(p),
-                _ => home_dir(),
+                Some(p) if !p.trim().is_empty() => {
+                    resolve_path_with_base(p, ctx.workspace_root.as_deref())
+                }
+                _ => ctx.workspace_root.clone().unwrap_or_else(home_dir),
             };
             let re = Regex::new(&pattern)?;
             let is_home_root = root == home_dir();
@@ -395,8 +411,10 @@ async fn execute_inner(name: &str, args: &Value, ctx: &ToolContext) -> Result<To
             let cmd = args["command"].as_str().unwrap_or("");
             let timeout = args["timeout_secs"].as_u64().unwrap_or(60);
             let cwd = match args["cwd"].as_str() {
-                Some(p) if !p.trim().is_empty() => resolve_path(p.trim()),
-                _ => home_dir(),
+                Some(p) if !p.trim().is_empty() => {
+                    resolve_path_with_base(p.trim(), ctx.workspace_root.as_deref())
+                }
+                _ => ctx.workspace_root.clone().unwrap_or_else(home_dir),
             };
             let (ok, out) = shell::run_shell(cmd, &cwd, timeout).await?;
             if ok {
@@ -489,6 +507,10 @@ fn should_skip_search_dir(name: &str, is_home_root: bool, depth: usize) -> bool 
 }
 
 pub fn resolve_path(raw: &str) -> PathBuf {
+    resolve_path_with_base(raw, None)
+}
+
+pub fn resolve_path_with_base(raw: &str, base: Option<&Path>) -> PathBuf {
     let trimmed = raw.trim();
     if trimmed == "~" {
         return home_dir();
@@ -499,6 +521,8 @@ pub fn resolve_path(raw: &str) -> PathBuf {
     let p = Path::new(trimmed);
     if p.is_absolute() {
         p.to_path_buf()
+    } else if let Some(base_dir) = base {
+        base_dir.join(p)
     } else {
         home_dir().join(p)
     }
@@ -625,6 +649,7 @@ mod tests {
         let ctx = ToolContext {
             vault,
             index: Arc::new(RwLock::new(HybridIndex::default())),
+            workspace_root: None,
         };
         let search_out = execute_tool(
             "search_files",
@@ -657,5 +682,74 @@ mod tests {
         assert!(!should_skip_search_dir("Documents", false, 1));
         assert!(!should_skip_search_dir("Downloads", false, 1));
         assert!(should_skip_search_dir("Library", false, 1));
+    }
+
+    #[tokio::test]
+    async fn relative_paths_resolve_against_workspace_root() {
+        let dir = tempdir().unwrap();
+        let ws = dir.path().join("project");
+        std::fs::create_dir_all(ws.join("src")).unwrap();
+        let vault = Vault::new(&dir.path().join("vault"));
+        vault.ensure_layout().unwrap();
+
+        let ctx = ToolContext {
+            vault,
+            index: Arc::new(RwLock::new(HybridIndex::default())),
+            workspace_root: Some(ws.clone()),
+        };
+
+        let w = execute_tool(
+            "write_file",
+            &json!({"path": "src/main.rs", "content": "fn main() {}\n"}),
+            &ctx,
+        )
+        .await;
+        assert!(!w.is_error, "{}", w.output);
+        assert!(ws.join("src/main.rs").exists());
+
+        let r = execute_tool("read_file", &json!({"path": "src/main.rs"}), &ctx).await;
+        assert!(!r.is_error, "{}", r.output);
+        assert_eq!(r.output, "fn main() {}");
+
+        let e = execute_tool(
+            "edit_file",
+            &json!({"path": "src/main.rs", "old_text": "{}", "new_text": "{ println!(\"hi\"); }"}),
+            &ctx,
+        )
+        .await;
+        assert!(!e.is_error, "{}", e.output);
+
+        let l = execute_tool("list_dir", &json!({"path": "src"}), &ctx).await;
+        assert!(!l.is_error, "{}", l.output);
+        assert!(l.output.contains("main.rs"));
+
+        let s = execute_tool("search_files", &json!({"pattern": "println"}), &ctx).await;
+        assert!(!s.is_error, "{}", s.output);
+        assert!(s.output.contains("main.rs"));
+
+        let sh = execute_tool("run_shell", &json!({"command": "pwd"}), &ctx).await;
+        assert!(!sh.is_error, "{}", sh.output);
+        let sh_canon = std::fs::canonicalize(sh.output.trim()).unwrap();
+        let ws_canon = std::fs::canonicalize(&ws).unwrap();
+        assert_eq!(sh_canon, ws_canon);
+    }
+
+    #[test]
+    fn policy_resolves_relative_paths_against_workspace_root() {
+        use mink_vault::TrustLevel;
+        let ws = PathBuf::from("/tmp/my-repo");
+        let approve_ctx = PolicyContext {
+            trust_level: TrustLevel::ApproveForMe,
+            skills_dir: PathBuf::from("/tmp/mink/skills"),
+            workspace_root: Some(ws),
+        };
+        assert_eq!(
+            evaluate_trust_policy("write_file", &json!({"path": "src/lib.rs"}), &approve_ctx),
+            PolicyDecision::Allow
+        );
+        assert!(matches!(
+            evaluate_trust_policy("write_file", &json!({"path": "../other/a.rs"}), &approve_ctx),
+            PolicyDecision::Ask(_)
+        ));
     }
 }
