@@ -49,6 +49,17 @@ enum WorkerCmd {
 }
 
 static NEXT_LOCAL_TC_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+static NEXT_SAMPLING_SEED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+fn next_sampling_seed() -> u32 {
+    let seq = NEXT_SAMPLING_SEED.fetch_add(1, Ordering::Relaxed);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(0);
+    let mixed = nanos ^ seq.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    (mixed ^ (mixed >> 32)) as u32
+}
 
 pub struct LocalLlamaEngine {
     model_cfg: Arc<Mutex<(PathBuf, usize)>>,
@@ -325,7 +336,7 @@ fn run_inference(
             LlamaSampler::top_k(40),
             LlamaSampler::top_p(0.95, 1),
             LlamaSampler::temp(req.temperature),
-            LlamaSampler::dist(42),
+            LlamaSampler::dist(next_sampling_seed()),
         ])
     };
 
@@ -386,7 +397,7 @@ fn run_inference(
                     pending_buf.drain(..end_idx + "</tool_call>".len());
                     in_tool_tag = false;
                     let wrapped = format!("<tool_call>{tool_buf}</tool_call>");
-                    let valid = !parse_tool_calls(&wrapped).is_empty();
+                    let valid = !parse_tagged_tool_calls(&wrapped).is_empty();
                     tool_buf.clear();
                     if valid {
                         seen_tool_call = true;
@@ -465,8 +476,8 @@ fn run_inference(
         let _ = tx.blocking_send(StreamEvent::TextDelta(pending_buf));
     }
 
-    let allowed_names: Vec<&str> = req.tools.iter().map(|t| t.name.as_str()).collect();
-    for mut tc in parse_tool_calls_with_tools(&full_output, &allowed_names) {
+    let tool_calls = parse_tool_calls_with_tools(&full_output, &allowed_names);
+    for mut tc in tool_calls {
         let seq = NEXT_LOCAL_TC_ID.fetch_add(1, Ordering::Relaxed);
         tc.id = format!("local_tc_{seq}");
         let _ = tx.blocking_send(StreamEvent::ToolCall(tc));
@@ -1499,8 +1510,12 @@ fn parse_kv_arguments(text: &str) -> Option<serde_json::Value> {
 
 pub fn parse_tool_calls(text: &str) -> Vec<ToolCall> {
     let outside = strip_think_blocks(text);
+    parse_tagged_tool_calls(&outside)
+}
+
+fn parse_tagged_tool_calls(text: &str) -> Vec<ToolCall> {
     let mut calls = Vec::new();
-    let mut rest = outside.as_str();
+    let mut rest = text;
     let mut idx = 0usize;
     let delimiters = [
         ("<tool_call>", "</tool_call>"),
@@ -1534,6 +1549,70 @@ pub fn parse_tool_calls(text: &str) -> Vec<ToolCall> {
             push_parsed_tool_value(&val, &mut calls, &mut idx);
         }
         rest = &after[end + close.len()..];
+    }
+    calls
+}
+
+/// Recovers one or more valid tagged tool calls emitted at the very end of an
+/// unclosed `<think>` tail (separated only by whitespace and ending at EOF).
+/// Blocks embedded inside prose earlier in the thought are ignored.
+fn parse_trailing_tagged_tool_calls(tail: &str, allowed_tool_names: &[&str]) -> Vec<ToolCall> {
+    let delimiters = [
+        ("<tool_call>", "</tool_call>"),
+        ("<|tool_call|>", "<|/tool_call|>"),
+        ("<atem:function_calls>", "</atem:function_calls>"),
+        ("```tool_call\n", "```"),
+    ];
+    let mut end = tail.trim_end().len();
+    let mut rev_blocks: Vec<Vec<ToolCall>> = Vec::new();
+
+    while end > 0 {
+        let slice = &tail[..end];
+        let Some((open, close)) = delimiters
+            .iter()
+            .copied()
+            .find(|(_, c)| slice.ends_with(c))
+        else {
+            break;
+        };
+        let body_end = end - close.len();
+        let Some(open_start) = slice[..body_end].rfind(open) else {
+            break;
+        };
+        let inner = slice[open_start + open.len()..body_end].trim();
+        let mut block_calls = Vec::new();
+        let mut idx = 0usize;
+        if open == "<atem:function_calls>" {
+            for (name, args_val) in parse_atem_invokes(inner) {
+                idx += 1;
+                block_calls.push(ToolCall {
+                    id: format!("local_tc_{idx}"),
+                    name,
+                    arguments: args_val.to_string(),
+                });
+            }
+        } else if let Ok(val) = serde_json::from_str::<serde_json::Value>(inner) {
+            push_parsed_tool_value(&val, &mut block_calls, &mut idx);
+        }
+        if block_calls.is_empty()
+            || !block_calls
+                .iter()
+                .all(|tc| allowed_tool_names.contains(&tc.name.as_str()))
+        {
+            break;
+        }
+        rev_blocks.push(block_calls);
+        end = slice[..open_start].trim_end().len();
+    }
+
+    let mut calls = Vec::new();
+    let mut seq = 0usize;
+    for block in rev_blocks.into_iter().rev() {
+        for mut tc in block {
+            seq += 1;
+            tc.id = format!("local_tc_{seq}");
+            calls.push(tc);
+        }
     }
     calls
 }
@@ -1578,11 +1657,20 @@ fn format_muse_recipient_tool_call(recipient: &str, body: &str) -> String {
     }
 }
 
-/// Parses `<tool_call>` blocks, falling back to bare JSON tool-call objects whose `"name"` is in `allowed_tool_names`.
+/// Parses `<tool_call>` blocks, falling back to:
+/// 1. trailing valid tagged tool calls emitted at the end of an unclosed `<think>` block, and
+/// 2. bare JSON tool-call objects whose `"name"` is in `allowed_tool_names`.
 pub fn parse_tool_calls_with_tools(text: &str, allowed_tool_names: &[&str]) -> Vec<ToolCall> {
     let tagged = parse_tool_calls(text);
     if !tagged.is_empty() || allowed_tool_names.is_empty() {
         return tagged;
+    }
+
+    if let Some(open_thought) = crate::tags::parse_think_tags(text, false).open_thought {
+        let recovered = parse_trailing_tagged_tool_calls(&open_thought, allowed_tool_names);
+        if !recovered.is_empty() {
+            return recovered;
+        }
     }
 
     let outside = strip_think_blocks(text);

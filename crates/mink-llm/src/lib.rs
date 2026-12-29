@@ -73,6 +73,32 @@ mod tests {
     }
 
     #[test]
+    fn recovers_trailing_tool_call_inside_unclosed_think() {
+        let raw = "<think>Let me inspect the file first.\n<tool_call>\n{\"name\":\"read_file\",\"arguments\":{\"path\":\"src/lib.rs\"}}\n</tool_call>";
+        let calls = parse_tool_calls_with_tools(raw, &["read_file", "run_shell"]);
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].name, "read_file");
+        assert!(calls[0].arguments.contains("src/lib.rs"));
+
+        let multi = "<think>Need both.\n<tool_call>{\"name\":\"read_file\",\"arguments\":{\"path\":\"a.rs\"}}</tool_call>\n<tool_call>{\"name\":\"read_file\",\"arguments\":{\"path\":\"b.rs\"}}</tool_call>\n";
+        let calls2 = parse_tool_calls_with_tools(multi, &["read_file"]);
+        assert_eq!(calls2.len(), 2);
+        assert!(calls2[0].arguments.contains("a.rs"));
+        assert!(calls2[1].arguments.contains("b.rs"));
+
+        // Must NOT trigger when followed by more reasoning prose or for unknown tool names.
+        let prose_after = "<think>Example <tool_call>{\"name\":\"read_file\",\"arguments\":{\"path\":\"a.rs\"}}</tool_call> then keep thinking";
+        assert!(parse_tool_calls_with_tools(prose_after, &["read_file"]).is_empty());
+
+        let unknown = "<think>Oops\n<tool_call>{\"name\":\"made_up\",\"arguments\":{}}</tool_call>";
+        assert!(parse_tool_calls_with_tools(unknown, &["read_file"]).is_empty());
+
+        // Closed think blocks still ignore inner tool_call mentions.
+        let closed = "<think>Maybe <tool_call>{\"name\":\"read_file\",\"arguments\":{\"path\":\"wrong.rs\"}}</tool_call></think>\nDone.";
+        assert!(parse_tool_calls_with_tools(closed, &["read_file"]).is_empty());
+    }
+
+    #[test]
     fn ram_tier_selection() {
         assert_eq!(recommended_chat_model(36).min_ram_gb, 32);
         assert_eq!(recommended_chat_model(16).id, "qwen3-14b-q4");
