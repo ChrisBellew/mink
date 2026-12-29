@@ -26,7 +26,9 @@ pub use experimental_catalog::{
 };
 pub use context::{
     CompactStats, compact_messages, compact_messages_detailed,
-    compact_messages_detailed_with_tools, estimate_messages_tokens, estimate_tokens,
+    compact_messages_detailed_calibrated, compact_messages_detailed_with_tools,
+    estimate_messages_tokens, estimate_request_tokens, estimate_tokens,
+    estimate_tool_schema_tokens,
 };
 pub use llama_local::{
     ChatFormat, GgufHeaderMeta, LlamaEmbedder, LocalLlamaEngine, StreamNormalizer,

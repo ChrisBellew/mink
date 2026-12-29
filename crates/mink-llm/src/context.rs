@@ -31,11 +31,18 @@ pub fn compact_messages(messages: &[ChatMessage], max_tokens: usize) -> (Vec<Cha
     (out, stats.used_tokens)
 }
 
-fn estimate_tool_schema_tokens(tools: &[crate::types::ToolDefinition]) -> usize {
+pub fn estimate_tool_schema_tokens(tools: &[crate::types::ToolDefinition]) -> usize {
     tools
         .iter()
         .map(|t| (t.name.len() + t.description.len() + t.parameters.to_string().len()) / 4 + 12)
         .sum()
+}
+
+pub fn estimate_request_tokens(
+    messages: &[ChatMessage],
+    tools: &[crate::types::ToolDefinition],
+) -> usize {
+    estimate_messages_tokens(messages) + estimate_tool_schema_tokens(tools)
 }
 
 /// Like [`compact_messages`], also accounting for serialized tool definitions and
@@ -46,10 +53,36 @@ pub fn compact_messages_detailed_with_tools(
     tools: &[crate::types::ToolDefinition],
     max_tokens: usize,
 ) -> (Vec<ChatMessage>, CompactStats) {
+    compact_messages_detailed_calibrated(messages, tools, max_tokens, 1.0, 0)
+}
+
+/// Like [`compact_messages_detailed_with_tools`], also scaling the rough `len/4`
+/// token estimate by an observed tokenizer ratio (`token_scale`, clamped to
+/// `1.0..=2.5`) and reserving `reserve_tokens` of context for the model's reply.
+///
+/// The returned `CompactStats.used_tokens` is reported in the same calibrated units
+/// so UI gauges and compaction decisions match real provider `prompt_tokens`.
+pub fn compact_messages_detailed_calibrated(
+    messages: &[ChatMessage],
+    tools: &[crate::types::ToolDefinition],
+    max_tokens: usize,
+    token_scale: f64,
+    reserve_tokens: usize,
+) -> (Vec<ChatMessage>, CompactStats) {
+    let scale = if token_scale.is_finite() {
+        token_scale.clamp(1.0, 2.5)
+    } else {
+        1.0
+    };
     let tool_tokens = estimate_tool_schema_tokens(tools);
-    let effective_max = max_tokens.saturating_sub(tool_tokens).max(max_tokens / 2);
+    let budget_base = max_tokens.saturating_sub(reserve_tokens).max(max_tokens / 2);
+    let budget_base_raw = ((budget_base as f64) / scale).floor() as usize;
+    let effective_max = budget_base_raw
+        .saturating_sub(tool_tokens)
+        .max(budget_base_raw / 2);
     let (out, mut stats) = compact_messages_detailed(messages, effective_max);
-    stats.used_tokens += tool_tokens;
+    let raw_total = stats.used_tokens + tool_tokens;
+    stats.used_tokens = ((raw_total as f64) * scale).ceil() as usize;
     (out, stats)
 }
 
@@ -257,5 +290,30 @@ mod tests {
         let (_out, stats) = compact_messages_detailed_with_tools(&history, &[tool], 2000);
         assert!(stats.compacted);
         assert!(stats.used_tokens <= 2000, "used={}", stats.used_tokens);
+    }
+
+    #[test]
+    fn compaction_calibrates_token_scale_and_reserves_generation_headroom() {
+        let mut history = vec![msg(Role::System, "Sys"), msg(Role::User, "Go")];
+        for i in 0..8 {
+            history.push(msg(Role::Assistant, format!("step {i} {}", "a".repeat(600))));
+            history.push(msg(Role::Tool, format!("out {i} {}", "x".repeat(800))));
+        }
+        let raw_est = estimate_messages_tokens(&history);
+        // At scale=1.0, raw_est (~2900) fits easily inside 8000 without compacting.
+        let (_out_uncal, s_uncal) =
+            compact_messages_detailed_calibrated(&history, &[], 8000, 1.0, 0);
+        assert!(!s_uncal.compacted);
+
+        // When the real tokenizer runs at 1.8x chars/token and we reserve 2000 tokens
+        // for generation, budget is 6000 (effective raw ~3333 -> trigger ~2833), so it compacts.
+        let (_out_cal, s_cal) =
+            compact_messages_detailed_calibrated(&history, &[], 8000, 1.8, 2000);
+        assert!(s_cal.compacted, "raw_est={raw_est} should compact at scale=1.8, reserve=2000");
+        assert!(
+            s_cal.used_tokens <= 6000,
+            "expected calibrated used_tokens <= 6000, got {}",
+            s_cal.used_tokens
+        );
     }
 }

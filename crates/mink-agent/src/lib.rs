@@ -6,7 +6,7 @@ use chrono::Utc;
 use mink_index::{HybridIndex, codec};
 use mink_llm::{
     ChatMessage, CompletionRequest, LlmProvider, Role, StreamEvent, ToolCall,
-    compact_messages_detailed_with_tools, estimate_messages_tokens,
+    compact_messages_detailed_calibrated, estimate_messages_tokens, estimate_request_tokens,
 };
 use mink_tools::{
     ApprovalDecision, PolicyContext, PolicyDecision, ToolContext, evaluate_policy,
@@ -560,17 +560,30 @@ async fn run_turn_loop_with_options(
     let mut assistant_idx: Option<usize> = None;
     let mut hit_round_limit = true;
     let mut compacted_this_turn = false;
+    // Calibrates the rough `len/4` estimator against actual `prompt_tokens` returned
+    // by the provider so code-heavy histories compact before hitting the hard window limit.
+    let mut token_scale: f64 = 1.0;
+    let generation_reserve: usize = options
+        .max_tokens
+        .min((max_context_tokens / 4).max(1024))
+        .min(4096);
 
     for round in 0..max_rounds {
         if cancel.load(Ordering::Relaxed) && !steer_now.load(Ordering::Relaxed) {
             hit_round_limit = false;
             break;
         }
-        let (compacted, compact_stats) =
-            compact_messages_detailed_with_tools(&history, &tools, max_context_tokens);
+        let (compacted, compact_stats) = compact_messages_detailed_calibrated(
+            &history,
+            &tools,
+            max_context_tokens,
+            token_scale,
+            generation_reserve,
+        );
         if compact_stats.compacted {
             history = compacted.clone();
         }
+        let request_est_tokens = estimate_request_tokens(&compacted, &tools);
         let used_tokens = compact_stats.used_tokens;
         thread.meta.context_used = Some(used_tokens);
         thread.meta.context_max = Some(max_context_tokens);
@@ -683,6 +696,20 @@ async fn run_turn_loop_with_options(
                             ));
                             if prompt_tokens > 0 {
                                 *assistant_msg.prompt_tokens.get_or_insert(0) += prompt_tokens;
+                                if request_est_tokens >= 256 {
+                                    let observed =
+                                        (prompt_tokens as f64) / (request_est_tokens as f64);
+                                    if observed.is_finite() {
+                                        let clamped = observed.clamp(1.0, 2.5);
+                                        // Adapt quickly upward to prevent hitting the hard ceiling,
+                                        // smoothly downward to avoid over-compacting.
+                                        token_scale = if clamped > token_scale {
+                                            clamped
+                                        } else {
+                                            token_scale * 0.7 + clamped * 0.3
+                                        };
+                                    }
+                                }
                             }
                             if completion_tokens > 0 {
                                 *assistant_msg.completion_tokens.get_or_insert(0) +=
@@ -1244,7 +1271,13 @@ async fn run_turn_loop_with_options(
             tool_call_id: None,
             tool_calls: vec![],
         });
-        let (compacted, _) = compact_messages_detailed_with_tools(&history, &[], max_context_tokens);
+        let (compacted, _) = compact_messages_detailed_calibrated(
+            &history,
+            &[],
+            max_context_tokens,
+            token_scale,
+            1024,
+        );
         let _ = event_tx.send(AgentEvent::RoundStarted {
             thread_id: thread_id.clone(),
         });
