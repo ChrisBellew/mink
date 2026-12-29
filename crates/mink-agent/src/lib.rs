@@ -362,6 +362,7 @@ fn apply_steer(
         cached_prompt_tokens: None,
         reasoning_tokens: None,
         cost_breakdown: None,
+        error: None,
     };
     *total_thinking_ms = 0;
     *turn_started = std::time::Instant::now();
@@ -383,6 +384,7 @@ fn apply_steer(
         cached_prompt_tokens: None,
         reasoning_tokens: None,
         cost_breakdown: None,
+        error: None,
     });
     history.push(ChatMessage {
         role: Role::User,
@@ -473,6 +475,7 @@ async fn run_turn_loop_with_options(
         cached_prompt_tokens: None,
         reasoning_tokens: None,
         cost_breakdown: None,
+        error: None,
     });
     vault.save_thread(thread)?;
 
@@ -545,6 +548,7 @@ async fn run_turn_loop_with_options(
         cached_prompt_tokens: None,
         reasoning_tokens: None,
         cost_breakdown: None,
+        error: None,
     };
 
     let mut total_thinking_ms: u64 = 0;
@@ -758,6 +762,23 @@ async fn run_turn_loop_with_options(
         }
 
         if let Some(e) = round_err {
+            assistant_msg.error = Some(e.to_string());
+            let structured_trimmed = round_thinking_text.trim();
+            if !structured_trimmed.is_empty() {
+                assistant_msg.steps.push(TurnStep::Thought {
+                    text: structured_trimmed.to_string(),
+                    duration_ms: if round_thinking_ms > 0 {
+                        Some(round_thinking_ms.max(1))
+                    } else {
+                        None
+                    },
+                });
+            }
+            for t in &mut assistant_msg.todos {
+                if t.status == mink_vault::TodoStatus::InProgress {
+                    t.status = mink_vault::TodoStatus::Failed;
+                }
+            }
             let _ = checkpoint_assistant(
                 vault,
                 thread,
@@ -904,14 +925,6 @@ async fn run_turn_loop_with_options(
                     });
                     continue;
                 }
-                let _ = checkpoint_assistant(
-                    vault,
-                    thread,
-                    &mut assistant_idx,
-                    &assistant_msg,
-                    total_thinking_ms,
-                    turn_started.elapsed().as_millis() as u64,
-                );
                 let err_msg = if round_had_thought && hit_output_limit {
                     "Model stopped after thinking without producing a response or tool call (context or output token limit reached)."
                 } else if round_had_thought && unclosed_think {
@@ -923,11 +936,41 @@ async fn run_turn_loop_with_options(
                 } else {
                     "Model returned an empty response without text or tool calls."
                 };
+                assistant_msg.error = Some(err_msg.to_string());
+                for t in &mut assistant_msg.todos {
+                    if t.status == mink_vault::TodoStatus::InProgress {
+                        t.status = mink_vault::TodoStatus::Failed;
+                    }
+                }
+                let _ = checkpoint_assistant(
+                    vault,
+                    thread,
+                    &mut assistant_idx,
+                    &assistant_msg,
+                    total_thinking_ms,
+                    turn_started.elapsed().as_millis() as u64,
+                );
                 anyhow::bail!(err_msg);
             }
             hit_round_limit = false;
             break;
         }
+
+        // Collapse exact duplicate tool calls emitted within the same round BEFORE
+        // pushing the assistant message so history keeps strict 1:1 tool_call_id ->
+        // tool-result pairing across all providers and prevents loop-detection storms.
+        let mut seen_this_round: std::collections::HashSet<String> =
+            std::collections::HashSet::new();
+        let round_calls: Vec<ToolCall> = round_calls
+            .into_iter()
+            .filter(|tc| {
+                let norm_args = serde_json::from_str::<serde_json::Value>(&tc.arguments)
+                    .map(|v| v.to_string())
+                    .unwrap_or_else(|_| tc.arguments.trim().to_string());
+                let call_key = format!("{}:{}", tc.name, norm_args);
+                seen_this_round.insert(call_key)
+            })
+            .collect();
 
         history.push(ChatMessage {
             role: Role::Assistant,
@@ -937,19 +980,14 @@ async fn run_turn_loop_with_options(
         });
 
         let mut round_records: Vec<ToolCallRecord> = Vec::new();
-        let mut seen_this_round: std::collections::HashSet<String> =
-            std::collections::HashSet::new();
         for tc in round_calls {
             if cancel.load(Ordering::Relaxed) && !steer_now.load(Ordering::Relaxed) {
                 break;
             }
-            let call_key = format!("{}:{}", tc.name, tc.arguments.trim());
-            // Collapse exact duplicate `update_todos` calls within the same round so a
-            // stuttering model cannot flood history or trigger a fake loop storm.
-            if tc.name == "update_todos" && !seen_this_round.insert(call_key.clone()) {
-                continue;
-            }
-            seen_this_round.insert(call_key.clone());
+            let norm_args = serde_json::from_str::<serde_json::Value>(&tc.arguments)
+                .map(|v| v.to_string())
+                .unwrap_or_else(|_| tc.arguments.trim().to_string());
+            let call_key = format!("{}:{}", tc.name, norm_args);
 
             let _ = event_tx.send(AgentEvent::ToolStart {
                 thread_id: thread_id.clone(),
@@ -1344,13 +1382,19 @@ fn is_retryable_error(err: &str) -> bool {
         "stream timed out",
         "timed out",
         "stream ended with error",
+        "provider returned error",
+        "stream error",
+        "overloaded",
+        "internal server error",
         "closed unexpectedly",
         "temporarily unavailable",
         "rate limit",
         "http 429",
+        "http 500",
         "http 502",
         "http 503",
         "http 504",
+        "529",
         "connection reset",
         "broken pipe",
         "unexpected eof",
@@ -1370,6 +1414,7 @@ fn checkpoint_assistant(
     if assistant_msg.content.is_empty()
         && assistant_msg.steps.is_empty()
         && assistant_msg.tool_calls.is_empty()
+        && assistant_msg.error.is_none()
     {
         return Ok(());
     }
@@ -2111,6 +2156,14 @@ mod tests {
     }
 
     #[test]
+    fn is_retryable_error_matches_transient_upstream_errors() {
+        assert!(is_retryable_error("OpenRouter stream error — Provider returned error"));
+        assert!(is_retryable_error("Anthropic is overloaded"));
+        assert!(is_retryable_error("HTTP 500 Internal Server Error"));
+        assert!(!is_retryable_error("401 authentication failed"));
+    }
+
+    #[test]
     fn accumulate_round_breakdown_exact_prefix_and_thinking() {
         let mut bd = CostBreakdown::default();
         // Ordered segments: system, agents_md, tools, messages, tool_output
@@ -2507,13 +2560,19 @@ mod tests {
                                     arguments: r#"{"path":"a.txt","content":"v1"}"#.into(),
                                 }))
                                 .await;
-                            let _ = tx
-                                .send(StreamEvent::ToolCall(ToolCall {
-                                    id: "s1".into(),
-                                    name: "run_shell".into(),
-                                    arguments: r#"{"command":"test -f a.txt"}"#.into(),
-                                }))
-                                .await;
+                            for i in 0..4 {
+                                let _ = tx
+                                    .send(StreamEvent::ToolCall(ToolCall {
+                                        id: format!("s1_{i}"),
+                                        name: "run_shell".into(),
+                                        arguments: if i % 2 == 0 {
+                                            r#"{"command":"test -f a.txt"}"#.into()
+                                        } else {
+                                            r#"{ "command": "test -f a.txt" }"#.into()
+                                        },
+                                    }))
+                                    .await;
+                            }
                         }
                         1 => {
                             let _ = tx
@@ -2595,6 +2654,11 @@ mod tests {
         let tcs = &t.messages[1].tool_calls;
         let todo_calls = tcs.iter().filter(|c| c.name == "update_todos").count();
         assert_eq!(todo_calls, 1, "expected 1 deduped update_todos, got {todo_calls}");
+        let shell_calls = tcs.iter().filter(|c| c.name == "run_shell").count();
+        assert_eq!(
+            shell_calls, 3,
+            "expected 1 deduped run_shell per round (3 total), got {shell_calls}"
+        );
         let shell_errors = tcs
             .iter()
             .filter(|c| c.name == "run_shell" && c.is_error)
