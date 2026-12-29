@@ -57,6 +57,7 @@ pub struct ProviderBalance {
 #[derive(Debug, Clone)]
 pub enum StreamEvent {
     TextDelta(String),
+    ThinkingDelta(String),
     ToolCall(ToolCall),
     Usage {
         prompt_tokens: usize,

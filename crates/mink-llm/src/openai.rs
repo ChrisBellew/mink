@@ -210,8 +210,6 @@ impl LlmProvider for OpenAiProvider {
                 let mut real_completion_tokens: Option<usize> = None;
                 let mut reasoning_tokens: Option<usize> = None;
                 let mut cost_usd: Option<f64> = None;
-                let mut in_reasoning = false;
-                let mut emitted_content_tail_nl = true;
                 let mut last_finish_reason: Option<String> = None;
                 let mut last_native_finish_reason: Option<String> = None;
                 let mut refusal_text = String::new();
@@ -227,9 +225,6 @@ impl LlmProvider for OpenAiProvider {
                         std::time::Duration::from_secs(if saw_meaningful_data { 90 } else { 75 });
                     let remaining = idle_limit.saturating_sub(last_meaningful_data.elapsed());
                     if remaining.is_zero() {
-                        if in_reasoning {
-                            let _ = tx.send(StreamEvent::TextDelta("</think>".into())).await;
-                        }
                         let _ = tx
                             .send(StreamEvent::Error(format!(
                                 "{provider_label} stream timed out waiting for data"
@@ -243,9 +238,6 @@ impl LlmProvider for OpenAiProvider {
                                 Ok(Some(item)) => item,
                                 Ok(None) => break,
                                 Err(_) => {
-                                    if in_reasoning {
-                                        let _ = tx.send(StreamEvent::TextDelta("</think>".into())).await;
-                                    }
                                     let _ = tx
                                         .send(StreamEvent::Error(format!(
                                             "{provider_label} stream timed out waiting for data"
@@ -267,9 +259,6 @@ impl LlmProvider for OpenAiProvider {
                     let bytes = match next_chunk {
                         Ok(b) => b,
                         Err(e) => {
-                            if in_reasoning {
-                                let _ = tx.send(StreamEvent::TextDelta("</think>".into())).await;
-                            }
                             let _ = tx
                                 .send(StreamEvent::Error(format!("stream read error: {e}")))
                                 .await;
@@ -294,23 +283,13 @@ impl LlmProvider for OpenAiProvider {
                                 &refusal_text,
                             ) {
                                 Err(msg) => {
-                                    if in_reasoning {
-                                        let _ = tx.send(StreamEvent::TextDelta("</think>".into())).await;
-                                    }
                                     let _ = tx.send(StreamEvent::Error(msg)).await;
                                     return;
                                 }
                                 Ok(Some(refusal)) => {
-                                    if in_reasoning {
-                                        in_reasoning = false;
-                                        let _ = tx.send(StreamEvent::TextDelta("</think>".into())).await;
-                                    }
                                     let _ = tx.send(StreamEvent::TextDelta(refusal)).await;
                                 }
                                 Ok(None) => {}
-                            }
-                            if in_reasoning {
-                                let _ = tx.send(StreamEvent::TextDelta("</think>".into())).await;
                             }
                             for (_, (id, name, args)) in std::mem::take(&mut pending_tools) {
                                 let _ = tx
@@ -344,9 +323,6 @@ impl LlmProvider for OpenAiProvider {
                             if let Some(err_obj) = val.get("error")
                                 && !err_obj.is_null()
                             {
-                                if in_reasoning {
-                                    let _ = tx.send(StreamEvent::TextDelta("</think>".into())).await;
-                                }
                                 let detail = extract_error_message(data);
                                 let _ = tx
                                     .send(StreamEvent::Error(format!(
@@ -358,9 +334,6 @@ impl LlmProvider for OpenAiProvider {
                             if let Some(choice_err) = val["choices"][0].get("error")
                                 && !choice_err.is_null()
                             {
-                                if in_reasoning {
-                                    let _ = tx.send(StreamEvent::TextDelta("</think>".into())).await;
-                                }
                                 let detail = extract_error_message(&val["choices"][0].to_string());
                                 let _ = tx
                                     .send(StreamEvent::Error(format!(
@@ -425,17 +398,8 @@ impl LlmProvider for OpenAiProvider {
                             if let Some(rt) = reason_txt
                                 && !rt.is_empty()
                             {
-                                if !in_reasoning {
-                                    in_reasoning = true;
-                                    let open = if emitted_content_tail_nl {
-                                        "<think>"
-                                    } else {
-                                        "\n<think>"
-                                    };
-                                    let _ = tx.send(StreamEvent::TextDelta(open.into())).await;
-                                }
                                 completion_chunks += 1;
-                                let _ = tx.send(StreamEvent::TextDelta(rt)).await;
+                                let _ = tx.send(StreamEvent::ThinkingDelta(rt)).await;
                             }
                             if let Some(refusal) = delta["refusal"].as_str()
                                 && !refusal.is_empty()
@@ -445,22 +409,13 @@ impl LlmProvider for OpenAiProvider {
                             if let Some(txt) = delta["content"].as_str()
                                 && !txt.is_empty()
                             {
-                                if in_reasoning {
-                                    in_reasoning = false;
-                                    let _ = tx.send(StreamEvent::TextDelta("</think>".into())).await;
-                                }
                                 emitted_visible_content = true;
-                                emitted_content_tail_nl = txt.ends_with('\n');
                                 completion_chunks += 1;
                                 let _ = tx.send(StreamEvent::TextDelta(txt.to_string())).await;
                             }
                             if let Some(tcs) = delta["tool_calls"].as_array()
                                 && !tcs.is_empty()
                             {
-                                if in_reasoning {
-                                    in_reasoning = false;
-                                    let _ = tx.send(StreamEvent::TextDelta("</think>".into())).await;
-                                }
                                 for tc in tcs {
                                     let idx = tc["index"].as_u64().unwrap_or(0) as usize;
                                     let entry = pending_tools.entry(idx).or_default();
@@ -488,24 +443,14 @@ impl LlmProvider for OpenAiProvider {
                         &refusal_text,
                     ) {
                         Err(msg) => {
-                            if in_reasoning {
-                                let _ = tx.send(StreamEvent::TextDelta("</think>".into())).await;
-                            }
                             let _ = tx.send(StreamEvent::Error(msg)).await;
                             return;
                         }
                         Ok(Some(refusal)) => {
-                            if in_reasoning {
-                                in_reasoning = false;
-                                let _ = tx.send(StreamEvent::TextDelta("</think>".into())).await;
-                            }
                             let _ = tx.send(StreamEvent::TextDelta(refusal)).await;
                         }
                         Ok(None) => {}
                     }
-                }
-                if in_reasoning {
-                    let _ = tx.send(StreamEvent::TextDelta("</think>".into())).await;
                 }
                 for (_, (id, name, args)) in std::mem::take(&mut pending_tools) {
                     let _ = tx

@@ -233,9 +233,6 @@ impl LlmProvider for AnthropicProvider {
                                     }
                                     "thinking" => {
                                         thinking_blocks.insert(idx, true);
-                                        let _ = tx
-                                            .send(StreamEvent::TextDelta("<think>".to_string()))
-                                            .await;
                                     }
                                     _ => {}
                                 }
@@ -260,7 +257,7 @@ impl LlmProvider for AnthropicProvider {
                                         {
                                             completion_chunks += 1;
                                             let _ = tx
-                                                .send(StreamEvent::TextDelta(txt.to_string()))
+                                                .send(StreamEvent::ThinkingDelta(txt.to_string()))
                                                 .await;
                                         }
                                     }
@@ -276,11 +273,7 @@ impl LlmProvider for AnthropicProvider {
                             }
                             "content_block_stop" => {
                                 let idx = val["index"].as_u64().unwrap_or(0) as usize;
-                                if thinking_blocks.remove(&idx).is_some() {
-                                    let _ = tx
-                                        .send(StreamEvent::TextDelta("</think>".to_string()))
-                                        .await;
-                                }
+                                thinking_blocks.remove(&idx);
                                 if let Some((id, name, args)) = tool_blocks.remove(&idx) {
                                     let arguments = if args.trim().is_empty() {
                                         "{}".to_string()
@@ -323,10 +316,7 @@ impl LlmProvider for AnthropicProvider {
                                         reasoning_tokens: None,
                                     })
                                     .await;
-                                if !thinking_blocks.is_empty() {
-                    thinking_blocks.clear();
-                    let _ = tx.send(StreamEvent::TextDelta("</think>".to_string())).await;
-                }
+                thinking_blocks.clear();
                 if !req.cancel.load(Ordering::Relaxed)
                     && !saw_message_stop
                     && completion_chunks == 0
@@ -354,10 +344,7 @@ impl LlmProvider for AnthropicProvider {
                     }
                 }
 
-                if !thinking_blocks.is_empty() {
-                    thinking_blocks.clear();
-                    let _ = tx.send(StreamEvent::TextDelta("</think>".to_string())).await;
-                }
+                thinking_blocks.clear();
                 if !req.cancel.load(Ordering::Relaxed)
                     && !saw_message_stop
                     && completion_chunks == 0

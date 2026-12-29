@@ -231,6 +231,15 @@ pub async fn run_aider_task(
                             trace_events.push(TraceEvent::Round { round: rounds });
                         }
                     }
+                    AgentEvent::Thinking { .. } => {
+                        if ttft_ms.is_none() {
+                            ttft_ms = Some(started.elapsed().as_millis() as u64);
+                        }
+                        if let Some(r0) = round_started_at.take() {
+                            prefill_secs_sum += r0.elapsed().as_secs_f64();
+                            has_prefill_sample = true;
+                        }
+                    }
                     AgentEvent::Token { delta, .. } => {
                         if ttft_ms.is_none() {
                             ttft_ms = Some(started.elapsed().as_millis() as u64);

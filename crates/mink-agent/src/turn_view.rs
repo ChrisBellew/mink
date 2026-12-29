@@ -44,6 +44,9 @@ pub struct TurnView {
 pub struct TurnPresenter {
     view: TurnView,
     round_raw: String,
+    structured_thought_raw: String,
+    structured_thought_open: bool,
+    structured_thought_step_idx: Option<usize>,
     thought_started_at_ms: Option<u64>,
     committed_thoughts_in_round: usize,
     current_round_has_thought: bool,
@@ -116,6 +119,9 @@ impl TurnPresenter {
                 focus: None,
             },
             round_raw: String::new(),
+            structured_thought_raw: String::new(),
+            structured_thought_open: false,
+            structured_thought_step_idx: None,
             thought_started_at_ms: None,
             committed_thoughts_in_round: 0,
             current_round_has_thought: false,
@@ -148,6 +154,9 @@ impl TurnPresenter {
             AgentEvent::RoundStarted { .. } => {
                 self.finalize_open_thought();
                 self.round_raw.clear();
+                self.structured_thought_raw.clear();
+                self.structured_thought_open = false;
+                self.structured_thought_step_idx = None;
                 self.thought_started_at_ms = None;
                 self.committed_thoughts_in_round = 0;
                 self.current_round_has_thought = false;
@@ -159,7 +168,30 @@ impl TurnPresenter {
                     TurnPhase::Working
                 };
             }
+            AgentEvent::Thinking { delta, .. } => {
+                if !self.structured_thought_open {
+                    self.structured_thought_open = true;
+                    self.structured_thought_raw.clear();
+                    self.thought_started_at_ms = Some(now_ms());
+                    self.view.steps.push(TurnStep::Thought {
+                        text: String::new(),
+                        duration_ms: None,
+                    });
+                    self.structured_thought_step_idx = Some(self.view.steps.len() - 1);
+                }
+                self.structured_thought_raw.push_str(delta);
+                if let Some(idx) = self.structured_thought_step_idx
+                    && let Some(TurnStep::Thought { text, .. }) = self.view.steps.get_mut(idx)
+                {
+                    *text = self.structured_thought_raw.trim().to_string();
+                }
+                self.current_round_has_thought = true;
+                self.view.phase = TurnPhase::Thinking;
+            }
             AgentEvent::Token { delta, .. } => {
+                if self.structured_thought_open {
+                    self.finalize_open_thought();
+                }
                 self.round_raw.push_str(delta);
                 self.reparse_round();
             }
@@ -190,6 +222,9 @@ impl TurnPresenter {
                 }
                 self.view.response_text.clear();
                 self.round_raw.clear();
+                self.structured_thought_raw.clear();
+                self.structured_thought_open = false;
+                self.structured_thought_step_idx = None;
                 self.thought_started_at_ms = None;
                 self.committed_thoughts_in_round = 0;
                 self.current_round_has_thought = false;
@@ -353,13 +388,21 @@ impl TurnPresenter {
 
     fn finalize_open_thought(&mut self) {
         if let Some(started) = self.thought_started_at_ms.take() {
-            let elapsed = now_ms().saturating_sub(started);
-            if let Some(TurnStep::Thought { duration_ms, .. }) = self.view.steps.last_mut() {
-                if duration_ms.is_none() {
-                    *duration_ms = Some(elapsed);
-                }
+            let elapsed = now_ms().saturating_sub(started).max(1);
+            let target_idx = self
+                .structured_thought_step_idx
+                .take()
+                .or_else(|| self.view.steps.len().checked_sub(1));
+            if let Some(idx) = target_idx
+                && let Some(TurnStep::Thought { duration_ms, .. }) = self.view.steps.get_mut(idx)
+                && duration_ms.is_none()
+            {
+                *duration_ms = Some(elapsed);
             }
+        } else {
+            self.structured_thought_step_idx = None;
         }
+        self.structured_thought_open = false;
     }
 
     fn reparse_round(&mut self) {
@@ -541,6 +584,37 @@ mod tests {
             TurnStep::Thought { text, duration_ms: Some(_) } if text == "planning"
         ));
         assert_eq!(p.view().response_text, "Final answer.");
+        assert_eq!(p.view().phase, TurnPhase::Responding);
+    }
+
+    #[test]
+    fn structured_thinking_isolates_literal_tags_and_backticks() {
+        let mut p = TurnPresenter::new("t1");
+        p.apply_event(&AgentEvent::Thinking {
+            thread_id: "t1".into(),
+            delta: "Reason about `</think>` and unclosed ` backtick ".into(),
+        });
+        p.apply_event(&AgentEvent::Thinking {
+            thread_id: "t1".into(),
+            delta: "plus <tool_call>{\"name\":\"x\"}</tool_call>.".into(),
+        });
+        assert_eq!(p.view().phase, TurnPhase::Thinking);
+        assert!(p.view().response_text.is_empty());
+
+        p.apply_event(&AgentEvent::Token {
+            thread_id: "t1".into(),
+            delta: "Visible answer mentioning `</think>` and `<tool_call>`.".into(),
+        });
+        assert_eq!(p.view().steps.len(), 1);
+        assert!(matches!(
+            &p.view().steps[0],
+            TurnStep::Thought { text, duration_ms: Some(_) }
+                if text == "Reason about `</think>` and unclosed ` backtick plus <tool_call>{\"name\":\"x\"}</tool_call>."
+        ));
+        assert_eq!(
+            p.view().response_text,
+            "Visible answer mentioning `</think>` and `<tool_call>`."
+        );
         assert_eq!(p.view().phase, TurnPhase::Responding);
     }
 }

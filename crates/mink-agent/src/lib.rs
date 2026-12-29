@@ -50,6 +50,10 @@ pub enum AgentEvent {
     RoundStarted {
         thread_id: String,
     },
+    Thinking {
+        thread_id: String,
+        delta: String,
+    },
     Token {
         thread_id: String,
         delta: String,
@@ -579,6 +583,7 @@ async fn run_turn_loop_with_options(
         });
 
         let mut round_text = String::new();
+        let mut round_thinking_text = String::new();
         let mut round_calls: Vec<ToolCall> = Vec::new();
         let mut round_thinking_ms: u64 = 0;
         let mut round_usage: Option<(usize, usize, Option<usize>, Option<usize>)> = None;
@@ -598,10 +603,12 @@ async fn run_turn_loop_with_options(
             });
 
             round_text.clear();
+            round_thinking_text.clear();
             round_calls.clear();
             round_thinking_ms = 0;
             round_usage = None;
             let mut think_started: Option<std::time::Instant> = None;
+            let mut structured_think_started: Option<std::time::Instant> = None;
             let mut think_open_count: usize = 0;
             let mut think_closed_count: usize = 0;
 
@@ -609,7 +616,22 @@ async fn run_turn_loop_with_options(
                 let mut rx = provider.stream_completion(req).await?;
                 while let Some(ev) = rx.recv().await {
                     match ev {
+                        StreamEvent::ThinkingDelta(d) => {
+                            if structured_think_started.is_none() {
+                                structured_think_started = Some(std::time::Instant::now());
+                            }
+                            round_thinking_text.push_str(&d);
+                            let _ = event_tx.send(AgentEvent::Thinking {
+                                thread_id: thread_id.clone(),
+                                delta: d,
+                            });
+                        }
                         StreamEvent::TextDelta(d) => {
+                            if let Some(t0) = structured_think_started.take() {
+                                let ms = t0.elapsed().as_millis() as u64;
+                                round_thinking_ms += ms;
+                                total_thinking_ms += ms;
+                            }
                             round_text.push_str(&d);
                             let parsed = mink_llm::parse_think_tags(&round_text, true);
                             let closed_count = parsed.closed_thoughts.len();
@@ -634,6 +656,11 @@ async fn run_turn_loop_with_options(
                             });
                         }
                         StreamEvent::ToolCall(tc) => {
+                            if let Some(t0) = structured_think_started.take() {
+                                let ms = t0.elapsed().as_millis() as u64;
+                                round_thinking_ms += ms;
+                                total_thinking_ms += ms;
+                            }
                             round_calls.push(tc);
                         }
                         StreamEvent::Usage {
@@ -692,6 +719,11 @@ async fn run_turn_loop_with_options(
             }
             .await;
 
+            if let Some(t0) = structured_think_started.take() {
+                let ms = t0.elapsed().as_millis() as u64;
+                round_thinking_ms += ms;
+                total_thinking_ms += ms;
+            }
             if let Some(t0) = think_started.take() {
                 let ms = t0.elapsed().as_millis() as u64;
                 round_thinking_ms += ms;
@@ -737,7 +769,13 @@ async fn run_turn_loop_with_options(
             return Err(e);
         }
 
-        let (thoughts, clean_round_text) = extract_thoughts(&round_text);
+        let (tag_thoughts, clean_round_text) = extract_thoughts(&round_text);
+        let mut thoughts = Vec::new();
+        let structured_trimmed = round_thinking_text.trim();
+        if !structured_trimmed.is_empty() {
+            thoughts.push(structured_trimmed.to_string());
+        }
+        thoughts.extend(tag_thoughts);
         if let Some((pt, ct, cached_pt, reasoning_tok)) = round_usage
             && (pt > 0 || ct > 0)
         {
@@ -1181,10 +1219,18 @@ async fn run_turn_loop_with_options(
             session_id: Some(thread_id.clone()),
         };
         let mut wrap_raw = String::new();
+        let mut wrap_thinking = String::new();
         let mut wrap_usage: Option<(usize, usize, Option<usize>, Option<usize>)> = None;
         if let Ok(mut rx) = provider.stream_completion(wrap_req).await {
             while let Some(ev) = rx.recv().await {
                 match ev {
+                    StreamEvent::ThinkingDelta(delta) => {
+                        wrap_thinking.push_str(&delta);
+                        let _ = event_tx.send(AgentEvent::Thinking {
+                            thread_id: thread_id.clone(),
+                            delta,
+                        });
+                    }
                     StreamEvent::TextDelta(delta) => {
                         wrap_raw.push_str(&delta);
                         let _ = event_tx.send(AgentEvent::Token {
@@ -1233,7 +1279,12 @@ async fn run_turn_loop_with_options(
                 }
             }
         }
-        let (wrap_thoughts, wrap_clean) = extract_thoughts(&wrap_raw);
+        let (wrap_tag_thoughts, wrap_clean) = extract_thoughts(&wrap_raw);
+        let mut wrap_thoughts = Vec::new();
+        if !wrap_thinking.trim().is_empty() {
+            wrap_thoughts.push(wrap_thinking.trim().to_string());
+        }
+        wrap_thoughts.extend(wrap_tag_thoughts);
         if let Some((pt, ct, cached_pt, reasoning_tok)) = wrap_usage
             && (pt > 0 || ct > 0)
         {

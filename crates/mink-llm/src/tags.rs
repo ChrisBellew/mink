@@ -128,7 +128,7 @@ pub fn parse_think_tags(raw: &str, streaming: bool) -> ParsedThoughts {
         if bytes[i] == b'<' {
             if let Some((open, close)) = match_open_tag(&bytes[i..], &THINK_TAG_PAIRS) {
                 let after_open = i + open.len();
-                let close_match = find_close_tag(bytes, after_open, close.as_bytes());
+                let close_match = find_close_tag(bytes, after_open, close.as_bytes(), streaming);
                 if let Some(end_idx) = close_match {
                     let inner = raw[after_open..end_idx].trim();
                     if !inner.is_empty() {
@@ -273,13 +273,17 @@ pub fn strip_tool_call_tags(raw: &str) -> String {
         if bytes[i] == b'<' {
             if let Some((open, close)) = match_open_tag(&bytes[i..], &TOOL_CALL_TAG_PAIRS) {
                 let after_open = i + open.len();
-                if let Some(end_idx) = find_close_tag(bytes, after_open, close.as_bytes()) {
+                if let Some(end_idx) = find_close_tag(bytes, after_open, close.as_bytes(), false)
+                    && looks_like_tool_call_body(&bytes[after_open..end_idx])
+                {
                     i = end_idx + close.len();
                     at_line_start = false;
                     boundary_ok = true;
                     continue;
                 }
-                if boundary_ok || looks_like_unclosed_tool_call(&bytes[after_open..]) {
+                if !contains_ignore_ascii_case(&bytes[after_open..], close.as_bytes())
+                    && (boundary_ok || looks_like_unclosed_tool_call(&bytes[after_open..]))
+                {
                     break;
                 }
             }
@@ -321,6 +325,15 @@ pub fn trailing_tag_prefix_len_ci(s: &str, tags: &[&str]) -> usize {
     0
 }
 
+fn looks_like_tool_call_body(body: &[u8]) -> bool {
+    let trimmed = body
+        .iter()
+        .position(|b| !matches!(b, b' ' | b'\t' | b'\r' | b'\n'))
+        .map(|pos| &body[pos..])
+        .unwrap_or(&[]);
+    trimmed.is_empty() || matches!(trimmed[0], b'{' | b'[')
+}
+
 fn looks_like_unclosed_tool_call(after: &[u8]) -> bool {
     let trimmed = after
         .iter()
@@ -350,7 +363,11 @@ fn match_open_tag<'a>(bytes: &[u8], pairs: &[(&'a str, &'a str)]) -> Option<(&'a
 /// Scans forward from `start` for `close` (case-insensitive ASCII), skipping
 /// matched fenced code blocks and same-line closed inline code spans so
 /// reasoning that quotes a literal closing tag doesn't end prematurely.
-fn find_close_tag(bytes: &[u8], start: usize, close: &[u8]) -> Option<usize> {
+///
+/// When `streaming` is `true`, closed inline code spans and unclosed trailing
+/// code fences are skipped optimistically so a quoted `</think>` does not
+/// flash or break out of the thought block before the real closing tag arrives.
+fn find_close_tag(bytes: &[u8], start: usize, close: &[u8], streaming: bool) -> Option<usize> {
     let mut i = start;
     let mut fence: Option<(u8, usize)> = None;
     let mut at_line_start = i == 0 || bytes[i - 1] == b'\n';
@@ -360,9 +377,9 @@ fn find_close_tag(bytes: &[u8], start: usize, close: &[u8]) -> Option<usize> {
             if let Some((ch, flen, line_end)) = parse_fence_line(bytes, i) {
                 match fence {
                     None if is_valid_opening_fence(bytes, i, ch, flen, line_end) => {
-                        // Only honor a fence inside a tag block if it actually closes later,
-                        // so an unclosed fence inside `<think>` cannot swallow `</think>`.
-                        if has_closing_fence_ahead(bytes, line_end, ch, flen) {
+                        // In non-streaming mode, only honor a fence inside a tag block if it
+                        // actually closes later so an unclosed fence cannot swallow `</think>`.
+                        if streaming || has_closing_fence_ahead(bytes, line_end, ch, flen) {
                             fence = Some((ch, flen));
                             i = line_end;
                             at_line_start = true;
@@ -394,10 +411,11 @@ fn find_close_tag(bytes: &[u8], start: usize, close: &[u8]) -> Option<usize> {
         if bytes[i] == b'`' {
             let run_len = count_byte_run(bytes, i, b'`');
             if let Some(end) = find_inline_code_end_same_line(bytes, i + run_len, run_len) {
-                // Skip over a closed inline code span only if another closing tag
-                // exists later, so a stray pair of backticks across a real closing
-                // tag never swallows the rest of the message.
-                if contains_ignore_ascii_case(&bytes[end..], close) {
+                // While streaming, skip closed inline code spans even if the real
+                // closing tag hasn't arrived yet. After completion, require another
+                // closing tag later so stray backticks spanning across a real close
+                // tag never swallow the visible response.
+                if streaming || contains_ignore_ascii_case(&bytes[end..], close) {
                     i = end;
                     at_line_start = false;
                     continue;
@@ -695,5 +713,44 @@ mod tests {
 
         let unclosed_real = "Wait<tool_call>{\"name\":\"x\"";
         assert_eq!(strip_tool_call_tags(unclosed_real), "Wait");
+    }
+
+    #[test]
+    fn streaming_does_not_close_early_on_quoted_close_tag_or_open_fence() {
+        let s1 = "<think>Check `</think>` carefully. Still thinking";
+        let p1 = parse_think_tags(s1, true);
+        assert!(p1.closed_thoughts.is_empty());
+        assert_eq!(
+            p1.open_thought.as_deref(),
+            Some("Check `</think>` carefully. Still thinking")
+        );
+        assert_eq!(p1.response, "");
+
+        let s2 = "<think>Example:\n```xml\n</think>\nstill in fence";
+        let p2 = parse_think_tags(s2, true);
+        assert!(p2.closed_thoughts.is_empty());
+        assert!(p2.open_thought.is_some());
+        assert_eq!(p2.response, "");
+
+        // Non-streaming still recovers from stray mismatched backticks spanning a real close tag.
+        let s3 = "<think>stray ` tick before real</think>Answer with another ` tick.";
+        let p3 = parse_think_tags(s3, false);
+        assert_eq!(p3.closed_thoughts, vec!["stray ` tick before real"]);
+        assert_eq!(p3.response, "Answer with another ` tick.");
+    }
+
+    #[test]
+    fn strip_tool_call_tags_preserves_non_json_prose_mentions() {
+        let prose = "Treated the <tool_call>...</tool_call> tags instead of dropping them.";
+        assert_eq!(strip_tool_call_tags(prose), prose);
+
+        let wrapped_prose = "Wait <tool_call>example text</tool_call> done.";
+        assert_eq!(strip_tool_call_tags(wrapped_prose), wrapped_prose);
+
+        let real_empty = "Before<tool_call></tool_call>After";
+        assert_eq!(strip_tool_call_tags(real_empty), "BeforeAfter");
+
+        let real_json = "Before<tool_call> {\"name\":\"read_file\"} </tool_call>After";
+        assert_eq!(strip_tool_call_tags(real_json), "BeforeAfter");
     }
 }

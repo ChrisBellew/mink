@@ -2491,9 +2491,42 @@ function splitThinking(raw) {
     }
     return 0;
   };
+  const hasClosingFenceAhead = (start, ch, minLen) => {
+    let p = start;
+    while (p < text.length) {
+      let nl = text.indexOf("\n", p);
+      if (nl === -1) nl = text.length;
+      let q = p;
+      while (q < nl && text[q] === " " && q - p < 3) q++;
+      let r = q;
+      while (r < nl && text[r] === ch) r++;
+      if (r - q >= minLen) {
+        let rest = r;
+        while (rest < nl && (text[rest] === " " || text[rest] === "\t" || text[rest] === "\r")) rest++;
+        if (rest === nl) return true;
+      }
+      p = nl + 1;
+    }
+    return false;
+  };
+  const findInlineEndSameLine = (start, runLen) => {
+    let p = start;
+    while (p < text.length && text[p] !== "\n") {
+      if (text[p] === "`") {
+        let q = p;
+        while (q < text.length && text[q] === "`") q++;
+        if (q - p === runLen) return q;
+        p = q;
+        continue;
+      }
+      p++;
+    }
+    return -1;
+  };
+  let activeCloseTag = "";
 
   while (i < text.length) {
-    if (!inThink && inlineTicks === 0 && (i === 0 || text[i - 1] === "\n")) {
+    if (inlineTicks === 0 && (i === 0 || text[i - 1] === "\n")) {
       let p = i;
       while (p < text.length && text[p] === " ") p++;
       if (p - i <= 3 && (text[p] === "`" || text[p] === "~")) {
@@ -2502,18 +2535,23 @@ function splitThinking(raw) {
         while (q < text.length && text[q] === ch) q++;
         const run = q - p;
         if (!inFence && run >= 3) {
-          inFence = true;
-          fenceChar = ch;
-          fenceLen = run;
-          answer += text.slice(i, q);
-          i = q;
-          continue;
+          let lineEnd = text.indexOf("\n", q);
+          if (lineEnd === -1) lineEnd = text.length;
+          const validInfo = ch !== "`" || !text.slice(q, lineEnd).includes("`");
+          if (validInfo && (!inThink || hasClosingFenceAhead(lineEnd + 1, ch, run))) {
+            inFence = true;
+            fenceChar = ch;
+            fenceLen = run;
+            if (!inThink) answer += text.slice(i, q);
+            i = q;
+            continue;
+          }
         } else if (inFence && ch === fenceChar && run >= fenceLen) {
           let r = q;
           while (r < text.length && (text[r] === " " || text[r] === "\t")) r++;
           if (r === text.length || text[r] === "\n" || text[r] === "\r") {
             inFence = false;
-            answer += text.slice(i, q);
+            if (!inThink) answer += text.slice(i, q);
             i = q;
             continue;
           }
@@ -2521,13 +2559,22 @@ function splitThinking(raw) {
       }
     }
 
-    if (!inThink && !inFence && text[i] === "`") {
+    if (!inFence && text[i] === "`") {
       let q = i;
       while (q < text.length && text[q] === "`") q++;
       const run = q - i;
-      if (inlineTicks === 0) inlineTicks = run;
-      else if (inlineTicks === run) inlineTicks = 0;
-      answer += text.slice(i, q);
+      if (!inThink) {
+        if (inlineTicks === 0) inlineTicks = run;
+        else if (inlineTicks === run) inlineTicks = 0;
+        answer += text.slice(i, q);
+        i = q;
+        continue;
+      }
+      const end = findInlineEndSameLine(q, run);
+      if (end !== -1 && activeCloseTag && text.slice(end).toLowerCase().includes(activeCloseTag)) {
+        i = end;
+        continue;
+      }
       i = q;
       continue;
     }
@@ -2536,17 +2583,20 @@ function splitThinking(raw) {
       if (!inThink) {
         const len = matchTagAt(i, openTags);
         if (len > 0) {
+          const openIdx = openTags.findIndex((t) => text.slice(i, i + t.length).toLowerCase() === t);
+          activeCloseTag = openIdx >= 0 ? closeTags[openIdx] : closeTags[0];
           inThink = true;
           thinkStart = i + len;
           i += len;
           continue;
         }
       } else {
-        const len = matchTagAt(i, closeTags);
+        const len = matchTagAt(i, activeCloseTag ? [activeCloseTag] : closeTags);
         if (len > 0) {
           const t = text.slice(thinkStart, i).trim();
           if (t) thoughts.push(t);
           inThink = false;
+          activeCloseTag = "";
           i += len;
           continue;
         }

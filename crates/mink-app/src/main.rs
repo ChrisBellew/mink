@@ -1192,10 +1192,14 @@ fn main() {
             while let Some(ev) = event_rx.recv().await {
                 match ev {
                     AgentEvent::RoundStarted { ref thread_id }
+                    | AgentEvent::Thinking { ref thread_id, .. }
                     | AgentEvent::Token { ref thread_id, .. }
                     | AgentEvent::ToolStart { ref thread_id, .. }
                     | AgentEvent::ToolFinished { ref thread_id, .. } => {
-                        let is_token = matches!(ev, AgentEvent::Token { .. });
+                        let is_token = matches!(
+                            ev,
+                            AgentEvent::Token { .. } | AgentEvent::Thinking { .. }
+                        );
                         let view = if let Ok(mut st) = state_ev.lock() {
                             let presenter = st
                                 .turn_presenters
