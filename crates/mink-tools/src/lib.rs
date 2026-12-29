@@ -300,7 +300,7 @@ async fn execute_inner(name: &str, args: &Value, ctx: &ToolContext) -> Result<To
             tokio::task::spawn_blocking(move || -> Result<ToolOutcome> {
                 let raw = std::fs::read_to_string(&p)?;
                 if !raw.contains(&old_text) {
-                    return Ok(ToolOutcome::err("old_text not found in file"));
+                    return Ok(ToolOutcome::err(format_edit_not_found(&p, &raw, &old_text)));
                 }
                 let updated = raw.replacen(&old_text, &new_text, 1);
                 std::fs::write(&p, updated)?;
@@ -528,6 +528,94 @@ pub fn resolve_path_with_base(raw: &str, base: Option<&Path>) -> PathBuf {
     }
 }
 
+fn truncate_preview(s: &str, max_chars: usize) -> String {
+    let mut out: String = s.chars().take(max_chars).collect();
+    if s.chars().count() > max_chars {
+        out.push_str("...");
+    }
+    out
+}
+
+fn format_edit_not_found(path: &Path, raw: &str, old_text: &str) -> String {
+    let lines: Vec<&str> = raw.lines().collect();
+    let total_lines = lines.len();
+    if old_text.is_empty() {
+        return format!(
+            "old_text was empty for {} ({total_lines} lines). Provide the exact snippet to replace.",
+            path.display()
+        );
+    }
+
+    // Also catch line-ending mismatches right away.
+    let norm_raw = raw.replace("\r\n", "\n");
+    let norm_old = old_text.replace("\r\n", "\n");
+    if norm_raw.contains(&norm_old) {
+        return format!(
+            "old_text not found in {} ({total_lines} lines): line endings differ (CRLF vs LF). Re-read the file or match the file's exact line endings.",
+            path.display()
+        );
+    }
+
+    // Find the best matching line window using the first non-empty line of old_text
+    // (token overlap + substring check) so the model can recover in one step instead
+    // of blindly retrying the exact same edit.
+    let anchor = old_text
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .unwrap_or("");
+    let anchor_tokens: std::collections::HashSet<&str> = anchor
+        .split(|c: char| !c.is_alphanumeric() && c != '_')
+        .filter(|t| t.len() >= 2)
+        .collect();
+
+    let mut best: Option<(usize, usize)> = None; // (line_idx, score)
+    if !anchor.is_empty() {
+        for (idx, line) in lines.iter().enumerate() {
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let score = if trimmed == anchor {
+                10_000
+            } else if trimmed.contains(anchor) || anchor.contains(trimmed) {
+                500 + trimmed.len().min(anchor.len())
+            } else if !anchor_tokens.is_empty() {
+                let overlap = anchor_tokens
+                    .iter()
+                    .filter(|tok| trimmed.contains(**tok))
+                    .count();
+                if overlap > 0 { overlap * 10 } else { 0 }
+            } else {
+                0
+            };
+            if score > 0 && best.is_none_or(|(_, b)| score > b) {
+                best = Some((idx, score));
+            }
+        }
+    }
+
+    if let Some((best_idx, _)) = best {
+        let start = best_idx.saturating_sub(1);
+        let end = (best_idx + 4).min(total_lines);
+        let mut snippet = String::new();
+        for i in start..end {
+            snippet.push_str(&format!("{}: {}\n", i + 1, truncate_preview(lines[i], 140)));
+        }
+        format!(
+            "old_text not found in {} ({total_lines} lines). Closest match near line {}:\n{}Re-read that range if needed and copy exact text including indentation.",
+            path.display(),
+            best_idx + 1,
+            snippet
+        )
+    } else {
+        format!(
+            "old_text not found in {} ({total_lines} lines). Call read_file to inspect the current contents and copy the exact text including whitespace/indentation.",
+            path.display()
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -751,5 +839,51 @@ mod tests {
             evaluate_trust_policy("write_file", &json!({"path": "../other/a.rs"}), &approve_ctx),
             PolicyDecision::Ask(_)
         ));
+    }
+
+    #[tokio::test]
+    async fn edit_file_not_found_includes_closest_match_hint_and_crlf_hint() {
+        let dir = tempdir().unwrap();
+        let ws = dir.path().join("project");
+        std::fs::create_dir_all(&ws).unwrap();
+        let file = ws.join("sample.rs");
+        std::fs::write(&file, "fn alpha() {\n    let count = 1;\n    println!(\"{count}\");\n}\n")
+            .unwrap();
+        let vault = Vault::new(&dir.path().join("vault"));
+        vault.ensure_layout().unwrap();
+        let ctx = ToolContext {
+            vault,
+            index: Arc::new(RwLock::new(HybridIndex::default())),
+            workspace_root: Some(ws.clone()),
+        };
+
+        let res = execute_tool(
+            "edit_file",
+            &json!({
+                "path": "sample.rs",
+                "old_text": "    let count = 2;\n    println!(\"{count}\");",
+                "new_text": "    let count = 3;"
+            }),
+            &ctx,
+        )
+        .await;
+        assert!(res.is_error);
+        assert!(res.output.contains("Closest match near line 2"), "got: {}", res.output);
+        assert!(res.output.contains("let count = 1;"), "got: {}", res.output);
+
+        let crlf_file = ws.join("crlf.txt");
+        std::fs::write(&crlf_file, "one\r\ntwo\r\nthree\r\n").unwrap();
+        let crlf_res = execute_tool(
+            "edit_file",
+            &json!({
+                "path": "crlf.txt",
+                "old_text": "one\ntwo",
+                "new_text": "ONE\nTWO"
+            }),
+            &ctx,
+        )
+        .await;
+        assert!(crlf_res.is_error);
+        assert!(crlf_res.output.contains("CRLF"), "got: {}", crlf_res.output);
     }
 }
